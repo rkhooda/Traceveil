@@ -1,6 +1,6 @@
 # Traceveil
 
-Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, local basic metadata and file-integrity analysis, and optional local AI-generated image detection for JPEG, PNG, and WebP images up to 10 MB. Manipulation detection, localization, and steganalysis are not implemented.
+Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, local basic metadata and file-integrity analysis, and optional local AI-generated image detection for JPEG, PNG, and WebP images up to 10 MB. Classical image-level manipulation indicators are available; localization and steganalysis are not implemented.
 
 ## Project structure
 
@@ -122,6 +122,23 @@ python scripts/evaluate_ai_detector.py /path/to/dataset --threshold 0.5
 
 The script reports a confusion matrix, accuracy, precision, recall, and F1. No dataset is bundled, and Traceveil publishes no local evaluation scores until this workflow has been run on a suitable held-out dataset. Results from small or nonrepresentative samples do not establish general reliability.
 
+### Image manipulation detection (Phase 5)
+
+Run **Run Manipulation Detection** in an investigation or call `POST /api/investigations/{id}/manipulation-detection`; retrieve its latest saved report with `GET` at the same path (404 before the first successful run). CPU analysis uses the unchanged original, saves one latest JSON report per investigation in `investigation_manipulation_detections`, and returns `assessment`, heuristic `composite_indicator_score`, component measurements, caveats, findings, limitations, method version, UTC timestamp, and elapsed time.
+
+The current deterministic pipeline uses: (1) absolute RGB residuals between the decoded image and an in-memory JPEG quality 90 re-save, summarized by mean, standard deviation, maximum, proportion of 32px blocks whose mean exceeds `max(global mean × 2, global mean + 3)`, and CV of block means; (2) grayscale minus 3×3 median-filter residuals, with 32px block variance CV and robust outlier ratio using `|v - median(v)| > max(3 × 1.4826 × MAD, 1e-6)`; (3) non-overlapping 16px patches represented by normalized 4×4 means quantized at 3 levels, counted as repeated when descriptor keys match and patch origins are at least 32px apart. The component indicator values normalize ELA regional disparity by 1.5, noise variance CV by 2, and repeated-pair ratio ×8, each capped at 1; the composite is their unweighted mean. Scores ≥0.45 are labeled elevated; lower values are low. These thresholds are transparent heuristics, not calibrated probabilities.
+
+Lossless PNG/WebP inputs still produce a controlled JPEG residual, but it describes response to that conversion rather than a history of JPEG encoding; reports say so. Prior JPEG quality, resizing, social-media recompression, denoising, sharpening, and natural repeated textures can affect all indicators. This is image-level evidence only: it cannot prove authenticity, identify a specific editor, or localize suspected pixels. No heatmap is generated.
+
+Evaluate against an independently assembled `authentic/` and `manipulated/` dataset (not included):
+
+```sh
+cd backend
+python scripts/evaluate_manipulation_detector.py /path/to/evaluation_dataset --threshold 0.45
+```
+
+The command reports thresholded accuracy, precision, recall, F1, confusion matrix, and image-format counts. Dataset quality and representativeness determine the usefulness of those metrics.
+
 Start PostgreSQL after configuring `.env`:
 
 ```sh
@@ -140,6 +157,6 @@ The service uses a persistent named volume. Stop it with `docker compose down` (
 | `backend/` | `uvicorn app.main:app --reload --port 8000` | FastAPI development server |
 | `backend/` | `pytest` | Backend tests |
 
-Investigation, metadata, and latest AI detection records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis includes metadata, basic decoded image structure, file signatures, file hashing, and a model-based AI-vs-photographic prediction. Manipulation detection, suspicious-region localization, steganalysis, and automated authenticity conclusions are intentionally not implemented.
+Investigation, metadata, and latest AI detection records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis includes metadata, basic decoded image structure, file signatures, file hashing, and a model-based AI-vs-photographic prediction. Suspicious-region localization, steganalysis, and automated authenticity conclusions are intentionally not implemented.
 
 See [docs/architecture.md](docs/architecture.md) and [backend/README.md](backend/README.md) for additional context.

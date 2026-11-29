@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, InvestigationListResponse, InvestigationResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse
 from app.services.investigations import InvestigationRepository
 from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
 from app.services.ai_detection import (
@@ -22,6 +22,7 @@ from app.services.ai_detection import (
     ModelUnavailableError,
     SmaugDetector,
 )
+from app.services.manipulation_detection import ManipulationAnalysisError, analyze_manipulation
 
 router = APIRouter()
 _ai_detectors: dict[tuple[str, str, str, str, str, str], SmaugDetector] = {}
@@ -312,4 +313,30 @@ def get_ai_detection(
     report = data.get_ai_detection(investigation_id)
     if report is None:
         raise HTTPException(status_code=404, detail="AI detection has not been run.")
+    return report
+
+
+@router.post("/investigations/{investigation_id}/manipulation-detection", response_model=ManipulationDetectionResponse, tags=["manipulation-detection"])
+async def run_manipulation_detection(investigation_id: str, settings: Settings = Depends(get_settings)) -> ManipulationDetectionResponse:
+    data = repository(settings)
+    record = data.get(investigation_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    image_path = stored_image_path(settings, investigation_id, record["storage_filename"])
+    try:
+        report = await asyncio.to_thread(analyze_manipulation, investigation_id=investigation_id, path=image_path)
+    except ManipulationAnalysisError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    data.save_manipulation_detection(report)
+    return report
+
+
+@router.get("/investigations/{investigation_id}/manipulation-detection", response_model=ManipulationDetectionResponse, tags=["manipulation-detection"])
+def get_manipulation_detection(investigation_id: str, settings: Settings = Depends(get_settings)) -> ManipulationDetectionResponse:
+    data = repository(settings)
+    if data.get(investigation_id) is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    report = data.get_manipulation_detection(investigation_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Manipulation detection has not been run.")
     return report

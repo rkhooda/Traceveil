@@ -5,12 +5,11 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection } from "@/lib/api";
 
 const plannedCapabilities = [
-  { number: "01", title: "Image manipulation detection", detail: "Integrity and edit analysis", icon: "◌" },
-  { number: "02", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
-  { number: "03", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
+  { number: "01", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
+  { number: "02", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
 ];
 
 function InvestigationWorkspacePageContent({ id }: { id: string }) {
@@ -26,6 +25,10 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [aiDetectionLoading, setAiDetectionLoading] = useState(false);
   const [aiDetectionLookupLoading, setAiDetectionLookupLoading] = useState(true);
   const [aiDetectionError, setAiDetectionError] = useState("");
+  const [manipulation, setManipulation] = useState<ManipulationReport | null>(null);
+  const [manipulationLoading, setManipulationLoading] = useState(false);
+  const [manipulationLookupLoading, setManipulationLookupLoading] = useState(true);
+  const [manipulationError, setManipulationError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -46,6 +49,9 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
         if (active) setAiDetectionError(loadError instanceof Error ? loadError.message : "Saved AI detection could not be loaded.");
       })
       .finally(() => { if (active) setAiDetectionLookupLoading(false); });
+    getManipulationDetection(id).then((report) => { if (active) setManipulation(report); })
+      .catch((e: unknown) => { if (active) setManipulationError(e instanceof Error ? e.message : "Saved manipulation report could not be loaded."); })
+      .finally(() => { if (active) setManipulationLookupLoading(false); });
     return () => { active = false; };
   }, [id]);
 
@@ -87,6 +93,16 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
     } finally {
       setAiDetectionLoading(false);
     }
+  }
+
+  async function runManipulationDetection() {
+    if (manipulationLoading) return;
+    setManipulationLoading(true); setManipulationError("");
+    try { setManipulation(await detectManipulation(id)); }
+    catch (e) {
+      setManipulationError(e instanceof Error ? e.message : "Manipulation analysis failed. Please retry.");
+      try { setManipulation(await getManipulationDetection(id)); } catch { /* Keep the request error visible. */ }
+    } finally { setManipulationLoading(false); }
   }
 
   async function copyHash() {
@@ -164,6 +180,18 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
                   <p className="ai-score-note">Scores represent the model’s output and are not calibrated probabilities that establish an image’s origin. Scores within ±{(aiDetection.inconclusive_margin * 100).toFixed(0)} points of the decision threshold are shown as inconclusive.</p>
                 </> : <div className="analysis-failed" role="status"><span>!</span><div><strong>{aiDetection.status === "unavailable" ? "The local AI detector is not ready." : "The last model analysis did not complete."}</strong><p>{aiDetection.error || "The detector reported no additional detail."}</p><small>The original remains unchanged. Install and cache the optional local model weights, then retry.</small></div></div>}
                 <div className="ai-limitations"><strong>Model limitations</strong><p>AI detectors can produce false positives and false negatives. New generators, image editing, compression, and distribution shifts can affect results. This score is evidence for review, not a verification of authenticity.</p></div>
+              </div>}
+            </section>
+
+            <section className="analysis-section" aria-labelledby="manipulation-title">
+              <div className="analysis-heading"><div><span className="eyebrow">CLASSICAL FORENSIC INDICATORS</span><h2 id="manipulation-title">Image manipulation detection</h2><p>Image-level indicators from recompression residuals, local noise consistency, and repeated blocks. These are not probabilities.</p></div><button className="primary-action analysis-action" type="button" disabled={manipulationLoading || manipulationLookupLoading} onClick={() => void runManipulationDetection()}><span>{manipulationLoading ? <span className="button-spinner" /> : "◌"}</span>{manipulationLoading ? "Analyzing original…" : manipulation ? "Run detection again" : "Run Manipulation Detection"}</button></div>
+              {manipulationLookupLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Checking for a saved report…</div>}
+              {manipulationError && <div className="analysis-error" role="alert"><strong>Manipulation detection issue.</strong> {manipulationError}</div>}
+              {!manipulationLookupLoading && !manipulation && !manipulationError && <div className="analysis-empty"><span className="empty-analysis-icon">◌</span><div><strong>Detection has not been run</strong><p>Run quantitative image-level checks on the preserved original.</p></div></div>}
+              {manipulation && <div className="ai-detection-report"><div className="report-status-line"><span className="completed-status"><i />ANALYSIS COMPLETE</span><span>{formatDate(manipulation.analyzed_at)} · {manipulation.inference_duration_ms.toFixed(1)} ms</span><code>{manipulation.method_version}</code></div>
+                <div className={`ai-prediction-card ${manipulation.assessment}`}><div><span className="eyebrow">FORENSIC INDICATOR</span><h3>{manipulation.assessment.replaceAll("_", " ")}</h3><p>Composite indicator score: {manipulation.composite_indicator_score.toFixed(3)} · {manipulation.score_kind}</p></div></div>
+                <div className="ai-model-details">{[["ELA recompression", manipulation.ela_metrics], ["Local noise consistency", manipulation.noise_consistency_metrics], ["Copy-move block check", manipulation.copy_move_metrics]].map(([title, metrics]) => <div key={String(title)}><span>{String(title)}</span>{Object.entries(metrics as Record<string, string | number>).map(([key, value]) => <strong key={key}>{key.replaceAll("_", " ")}: {String(value)}</strong>)}</div>)}</div>
+                {[["Measured findings", manipulation.findings], ["Format caveats", manipulation.format_caveats], ["Limitations", manipulation.limitations]].map(([title, items]) => <div className="ai-limitations" key={String(title)}><strong>{String(title)}</strong><ul>{(items as string[]).map((item) => <li key={item}>{item}</li>)}</ul></div>)}
               </div>}
             </section>
 

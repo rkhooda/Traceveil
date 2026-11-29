@@ -121,3 +121,22 @@ class AIDetectionResponse(BaseModel):
     inference_duration_ms: Optional[float] = None
     status: Literal["completed", "unavailable", "failed"]
     error: Optional[str] = None
+
+
+class ManipulationDetectionResponse(BaseModel):
+    investigation_id: str
+    analysis_type: str
+    assessment: Literal["low_manipulation_indicators", "elevated_manipulation_indicators", "inconclusive"]
+    composite_indicator_score: float = Field(ge=0, le=1)
+    score_kind: str = "heuristic forensic indicator; not a probability of manipulation"
+    ela_metrics: dict
+    noise_consistency_metrics: dict
+    copy_move_metrics: dict
+    format_caveats: list[str]
+    findings: list[str]
+    limitations: list[str]
+    method_version: str
+    analyzed_at: datetime
+    inference_duration_ms: float
+    status: Literal["completed", "failed"]
+    error: Optional[str] = None

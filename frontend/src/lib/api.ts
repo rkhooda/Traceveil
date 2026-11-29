@@ -97,6 +97,15 @@ export type AIDetectionReport = {
   error: string | null;
 };
 
+export type ManipulationReport = {
+  investigation_id: string; analysis_type: string;
+  assessment: "low_manipulation_indicators" | "elevated_manipulation_indicators" | "inconclusive";
+  composite_indicator_score: number; score_kind: string;
+  ela_metrics: Record<string, string | number>; noise_consistency_metrics: Record<string, string | number>;
+  copy_move_metrics: Record<string, string | number>; format_caveats: string[]; findings: string[]; limitations: string[];
+  method_version: string; analyzed_at: string; inference_duration_ms: number; status: "completed" | "failed"; error: string | null;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -159,6 +168,19 @@ export async function getAIDetection(id: string): Promise<AIDetectionReport | nu
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as AIDetectionReport;
+}
+
+export async function detectManipulation(id: string): Promise<ManipulationReport> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/manipulation-detection`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as ManipulationReport;
+}
+
+export async function getManipulationDetection(id: string): Promise<ManipulationReport | null> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/manipulation-detection`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as ManipulationReport;
 }
 
 export function investigationImageUrl(id: string): string {
