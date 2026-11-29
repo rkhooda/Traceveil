@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ImageMetadata, InvestigationResponse, ManipulationDetectionResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, ImageMetadata, InvestigationResponse, ManipulationDetectionResponse
 
 
 class InvestigationRepository:
@@ -59,6 +59,10 @@ class InvestigationRepository:
             connection.execute("""CREATE TABLE IF NOT EXISTS investigation_manipulation_detections (
                 investigation_id TEXT PRIMARY KEY, analysis_type TEXT NOT NULL, analyzed_at TEXT NOT NULL,
                 status TEXT NOT NULL, result_json TEXT NOT NULL,
+                FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE)""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS investigation_forgery_localizations (
+                investigation_id TEXT PRIMARY KEY, analysis_type TEXT NOT NULL, analyzed_at TEXT NOT NULL,
+                status TEXT NOT NULL, artifact_filename TEXT NOT NULL, report_json TEXT NOT NULL,
                 FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE)""")
 
     @contextmanager
@@ -214,3 +218,17 @@ class InvestigationRepository:
         with self._connect() as connection:
             row = connection.execute("SELECT result_json FROM investigation_manipulation_detections WHERE investigation_id = ?", (investigation_id,)).fetchone()
         return ManipulationDetectionResponse.model_validate_json(row["result_json"]) if row else None
+
+    def save_forgery_localization(self, report: ForgeryLocalizationResponse) -> None:
+        payload = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
+        with self._connect() as connection:
+            connection.execute("""INSERT INTO investigation_forgery_localizations
+                (investigation_id,analysis_type,analyzed_at,status,artifact_filename,report_json) VALUES (?,?,?,?,?,?)
+                ON CONFLICT(investigation_id) DO UPDATE SET analysis_type=excluded.analysis_type,
+                analyzed_at=excluded.analyzed_at,status=excluded.status,artifact_filename=excluded.artifact_filename,
+                report_json=excluded.report_json""", (report.investigation_id,report.analysis_type,report.analysis_timestamp.isoformat(),report.status,report.heatmap_filename,payload))
+
+    def get_forgery_localization(self, investigation_id: str) -> Optional[ForgeryLocalizationResponse]:
+        with self._connect() as connection:
+            row=connection.execute("SELECT report_json FROM investigation_forgery_localizations WHERE investigation_id=?",(investigation_id,)).fetchone()
+        return ForgeryLocalizationResponse.model_validate_json(row["report_json"]) if row else None

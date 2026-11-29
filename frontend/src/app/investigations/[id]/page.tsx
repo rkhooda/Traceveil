@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection, LocalizationReport, detectForgeryLocalization, getForgeryLocalization, forgeryHeatmapUrl } from "@/lib/api";
 
 const plannedCapabilities = [
   { number: "01", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
@@ -29,6 +29,12 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [manipulationLoading, setManipulationLoading] = useState(false);
   const [manipulationLookupLoading, setManipulationLookupLoading] = useState(true);
   const [manipulationError, setManipulationError] = useState("");
+  const [localization, setLocalization] = useState<LocalizationReport | null>(null);
+  const [localizationLoading, setLocalizationLoading] = useState(false);
+  const [localizationLookupLoading, setLocalizationLookupLoading] = useState(true);
+  const [localizationError, setLocalizationError] = useState("");
+  const [localizationView, setLocalizationView] = useState<"overlay" | "side-by-side" | "heatmap">("overlay");
+  const [heatmapOpacity, setHeatmapOpacity] = useState(65);
 
   useEffect(() => {
     let active = true;
@@ -52,6 +58,9 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
     getManipulationDetection(id).then((report) => { if (active) setManipulation(report); })
       .catch((e: unknown) => { if (active) setManipulationError(e instanceof Error ? e.message : "Saved manipulation report could not be loaded."); })
       .finally(() => { if (active) setManipulationLookupLoading(false); });
+    getForgeryLocalization(id).then((report) => { if (active) setLocalization(report); })
+      .catch((e: unknown) => { if (active) setLocalizationError(e instanceof Error ? e.message : "Saved localization could not be loaded."); })
+      .finally(() => { if (active) setLocalizationLookupLoading(false); });
     return () => { active = false; };
   }, [id]);
 
@@ -103,6 +112,16 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
       setManipulationError(e instanceof Error ? e.message : "Manipulation analysis failed. Please retry.");
       try { setManipulation(await getManipulationDetection(id)); } catch { /* Keep the request error visible. */ }
     } finally { setManipulationLoading(false); }
+  }
+
+  async function runLocalization() {
+    if (localizationLoading) return;
+    setLocalizationLoading(true); setLocalizationError("");
+    try { setLocalization(await detectForgeryLocalization(id)); }
+    catch (e) {
+      setLocalizationError(e instanceof Error ? e.message : "Forgery localization failed. Please retry.");
+      try { setLocalization(await getForgeryLocalization(id)); } catch { /* Preserve visible request error. */ }
+    } finally { setLocalizationLoading(false); }
   }
 
   async function copyHash() {
@@ -192,6 +211,27 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
                 <div className={`ai-prediction-card ${manipulation.assessment}`}><div><span className="eyebrow">FORENSIC INDICATOR</span><h3>{manipulation.assessment.replaceAll("_", " ")}</h3><p>Composite indicator score: {manipulation.composite_indicator_score.toFixed(3)} · {manipulation.score_kind}</p></div></div>
                 <div className="ai-model-details">{[["ELA recompression", manipulation.ela_metrics], ["Local noise consistency", manipulation.noise_consistency_metrics], ["Copy-move block check", manipulation.copy_move_metrics]].map(([title, metrics]) => <div key={String(title)}><span>{String(title)}</span>{Object.entries(metrics as Record<string, string | number>).map(([key, value]) => <strong key={key}>{key.replaceAll("_", " ")}: {String(value)}</strong>)}</div>)}</div>
                 {[["Measured findings", manipulation.findings], ["Format caveats", manipulation.format_caveats], ["Limitations", manipulation.limitations]].map(([title, items]) => <div className="ai-limitations" key={String(title)}><strong>{String(title)}</strong><ul>{(items as string[]).map((item) => <li key={item}>{item}</li>)}</ul></div>)}
+              </div>}
+            </section>
+
+            <section className="analysis-section" aria-labelledby="localization-title">
+              <div className="analysis-heading"><div><span className="eyebrow">SPATIAL FORENSIC REVIEW</span><h2 id="localization-title">Forgery localization &amp; heatmap viewer</h2><p>Maps measured recompression and local noise residuals onto image coordinates; highlighted signal is a review cue, not proof of editing.</p></div><button className="primary-action analysis-action" type="button" disabled={localizationLoading || localizationLookupLoading} onClick={() => void runLocalization()}><span>{localizationLoading ? <span className="button-spinner" /> : "⌗"}</span>{localizationLoading ? "Mapping residuals…" : localization ? "Run localization again" : "Run Forgery Localization"}</button></div>
+              {localizationLookupLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Checking for a saved heatmap…</div>}
+              {localizationError && <div className="analysis-error" role="alert"><strong>Localization request failed.</strong> {localizationError}</div>}
+              {!localizationLookupLoading && !localization && !localizationError && <div className="analysis-empty"><span className="empty-analysis-icon">⌗</span><div><strong>Localization has not been run</strong><p>Generate a data-driven spatial residual map from the unchanged original.</p></div></div>}
+              {localizationLoading && <div className="analysis-progress" role="status"><span className="button-spinner" />Computing local residual statistics and saving a derived heatmap…</div>}
+              {localization && <div className="ai-detection-report">
+                <div className="report-status-line"><span className={localization.has_significant_localization ? "detection-unavailable-status" : "completed-status"}><i />{localization.has_significant_localization ? "CONCENTRATED SIGNAL FOUND" : "LOW / DIFFUSE SIGNAL"}</span><span>{formatDate(localization.analysis_timestamp)} · {localization.duration_ms.toFixed(1)} ms</span><code>{localization.analysis_type}</code></div>
+                <div className="localization-controls" role="group" aria-label="Heatmap display mode">{([["overlay", "Overlay"], ["heatmap", "Heatmap"], ["side-by-side", "Side-by-side"]] as const).map(([value,label]) => <button type="button" key={value} className="copy-hash-button" aria-pressed={localizationView === value} onClick={() => setLocalizationView(value)}>{label}</button>)}</div>
+                {localizationView === "side-by-side" ? <div className="image-overview-layout"><div><strong>Original</strong><div className="detail-image-frame"><Image src={investigationImageUrl(investigation.id)} alt="Preserved original image" fill unoptimized sizes="(max-width: 800px) 100vw, 45vw" /></div></div><div><strong>Residual heatmap</strong><div className="detail-image-frame"><Image src={forgeryHeatmapUrl(investigation.id)} alt="Spatial forensic residual heatmap" fill unoptimized sizes="(max-width: 800px) 100vw, 45vw" /></div></div></div> : <div className="detail-image-frame localization-viewer">{localizationView === "heatmap" ? <Image src={forgeryHeatmapUrl(investigation.id)} alt="Spatial forensic residual heatmap" fill unoptimized sizes="(max-width: 800px) 100vw, 80vw" /> : <><Image src={investigationImageUrl(investigation.id)} alt="Preserved original with forensic heatmap overlay" fill unoptimized sizes="(max-width: 800px) 100vw, 80vw" /><Image src={forgeryHeatmapUrl(investigation.id)} alt="Heatmap overlay of spatial residual intensity" fill unoptimized sizes="(max-width: 800px) 100vw, 80vw" style={{ opacity: heatmapOpacity / 100 }} /></>}</div>}
+                {localizationView === "overlay" && <label className="localization-opacity">Heatmap opacity <input type="range" min="10" max="100" value={heatmapOpacity} onChange={(event) => setHeatmapOpacity(Number(event.target.value))} />{heatmapOpacity}%</label>}
+                <div className="localization-legend"><span>Low anomaly</span><i aria-hidden="true" /><span>Elevated anomaly</span></div>
+                <p className="ai-score-note">Green → yellow → red represents normalized robust deviations in Q90 JPEG residual means and local high-pass residual variance on a 32px grid. Low-signal cells are transparent. {localization.source_format !== "JPEG" ? `The source is ${localization.source_format}; ELA reflects a controlled JPEG conversion, not past compression.` : "JPEG history and quality affect ELA values."}</p>
+                {!localization.has_significant_localization && <div className="no-metadata-state">No concentrated, high-signal regions stood out under this method. A uniform or diffuse map is inconclusive, not evidence that the image is authentic.</div>}
+                {localization.detected_regions.length > 0 && <div className="observations-heading"><div><span className="eyebrow">TOP ANOMALY REGIONS</span><h3>Measured signal clusters</h3></div><span>{localization.detected_regions.length} regions</span></div>}
+                {localization.detected_regions.map((region, index) => <div className="signature-cell" key={`${region.x}-${region.y}-${index}`}><strong>Region {index + 1} · {region.signal_type}</strong><small>x {region.x}, y {region.y} · {region.width} × {region.height}px · relative intensity {(region.relative_intensity * 100).toFixed(0)}%</small></div>)}
+                <div className="ai-limitations"><strong>Findings</strong><ul>{localization.findings.map((finding) => <li key={finding}>{finding}</li>)}</ul></div>
+                <div className="ai-limitations"><strong>Limitations &amp; edge-artifact warnings</strong><ul>{localization.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></div>
               </div>}
             </section>
 

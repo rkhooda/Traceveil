@@ -106,6 +106,14 @@ export type ManipulationReport = {
   method_version: string; analyzed_at: string; inference_duration_ms: number; status: "completed" | "failed"; error: string | null;
 };
 
+export type LocalizationReport = {
+  investigation_id: string; analysis_type: string; localization_method: string; source_format: string;
+  image_width: number; image_height: number; heatmap_filename: string; has_significant_localization: boolean;
+  peak_anomaly_score: number; anomalous_area_ratio: number;
+  detected_regions: { x: number; y: number; width: number; height: number; relative_intensity: number; signal_type: string }[];
+  findings: string[]; limitations: string[]; analysis_timestamp: string; duration_ms: number; status: "completed" | "failed"; error: string | null;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -181,6 +189,23 @@ export async function getManipulationDetection(id: string): Promise<Manipulation
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as ManipulationReport;
+}
+
+export async function detectForgeryLocalization(id: string): Promise<LocalizationReport> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/forgery-localization`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as LocalizationReport;
+}
+
+export async function getForgeryLocalization(id: string): Promise<LocalizationReport | null> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/forgery-localization`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as LocalizationReport;
+}
+
+export function forgeryHeatmapUrl(id: string): string {
+  return `${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/forgery-localization/heatmap`;
 }
 
 export function investigationImageUrl(id: string): string {

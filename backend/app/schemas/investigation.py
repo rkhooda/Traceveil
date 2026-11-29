@@ -140,3 +140,32 @@ class ManipulationDetectionResponse(BaseModel):
     inference_duration_ms: float
     status: Literal["completed", "failed"]
     error: Optional[str] = None
+
+
+class LocalizedRegion(BaseModel):
+    x: int
+    y: int
+    width: int
+    height: int
+    relative_intensity: float = Field(ge=0, le=1)
+    signal_type: str
+
+
+class ForgeryLocalizationResponse(BaseModel):
+    investigation_id: str
+    analysis_type: str
+    localization_method: str
+    source_format: str
+    image_width: int
+    image_height: int
+    heatmap_filename: str
+    has_significant_localization: bool
+    peak_anomaly_score: float = Field(ge=0, le=1)
+    anomalous_area_ratio: float = Field(ge=0, le=1)
+    detected_regions: list[LocalizedRegion]
+    findings: list[str]
+    limitations: list[str]
+    analysis_timestamp: datetime
+    duration_ms: float
+    status: Literal["completed", "failed"]
+    error: Optional[str] = None

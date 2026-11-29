@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse
 from app.services.investigations import InvestigationRepository
 from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
 from app.services.ai_detection import (
@@ -23,6 +23,7 @@ from app.services.ai_detection import (
     SmaugDetector,
 )
 from app.services.manipulation_detection import ManipulationAnalysisError, analyze_manipulation
+from app.services.forgery_localization import ForgeryLocalizationError, localize_forgery
 
 router = APIRouter()
 _ai_detectors: dict[tuple[str, str, str, str, str, str], SmaugDetector] = {}
@@ -340,3 +341,42 @@ def get_manipulation_detection(investigation_id: str, settings: Settings = Depen
     if report is None:
         raise HTTPException(status_code=404, detail="Manipulation detection has not been run.")
     return report
+
+
+def localization_artifact_dir(settings: Settings) -> Path:
+    return settings.storage_dir.resolve().parent / "derived" / "forgery-localization"
+
+
+@router.post("/investigations/{investigation_id}/forgery-localization", response_model=ForgeryLocalizationResponse, tags=["forgery-localization"])
+async def run_forgery_localization(investigation_id: str, settings: Settings = Depends(get_settings)) -> ForgeryLocalizationResponse:
+    data = repository(settings); record = data.get(investigation_id)
+    if record is None: raise HTTPException(status_code=404, detail="Investigation not found.")
+    image_path = stored_image_path(settings, investigation_id, record["storage_filename"])
+    try:
+        report = await asyncio.to_thread(localize_forgery, investigation_id=investigation_id, path=image_path, artifact_dir=localization_artifact_dir(settings))
+    except ForgeryLocalizationError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    data.save_forgery_localization(report)
+    return report
+
+
+@router.get("/investigations/{investigation_id}/forgery-localization", response_model=ForgeryLocalizationResponse, tags=["forgery-localization"])
+def get_forgery_localization(investigation_id: str, settings: Settings = Depends(get_settings)) -> ForgeryLocalizationResponse:
+    data=repository(settings)
+    if data.get(investigation_id) is None: raise HTTPException(status_code=404, detail="Investigation not found.")
+    report=data.get_forgery_localization(investigation_id)
+    if report is None: raise HTTPException(status_code=404, detail="Forgery localization has not been run.")
+    return report
+
+
+@router.get("/investigations/{investigation_id}/forgery-localization/heatmap", tags=["forgery-localization"])
+def get_forgery_localization_heatmap(investigation_id: str, settings: Settings = Depends(get_settings)) -> FileResponse:
+    data=repository(settings)
+    if data.get(investigation_id) is None: raise HTTPException(status_code=404, detail="Investigation not found.")
+    report=data.get_forgery_localization(investigation_id)
+    if report is None: raise HTTPException(status_code=404, detail="Forgery localization has not been run.")
+    filename=report.heatmap_filename
+    if filename != f"{investigation_id}.png": raise HTTPException(status_code=404, detail="Heatmap is unavailable.")
+    root=localization_artifact_dir(settings).resolve(); target=(root/filename).resolve()
+    if not target.is_relative_to(root) or not target.is_file(): raise HTTPException(status_code=404, detail="Heatmap is unavailable.")
+    return FileResponse(target,media_type="image/png")
