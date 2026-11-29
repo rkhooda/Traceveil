@@ -1,6 +1,6 @@
 # Traceveil
 
-Traceveil is a digital image forensics platform. Phase 2 adds an image upload and investigation workspace for JPEG, PNG, and WebP images up to 10 MB. The app records the source file and basic image properties so future forensic tools have a reliable starting point. Forensic analysis and AI models are not implemented.
+Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, and a local basic metadata and file-integrity report for JPEG, PNG, and WebP images up to 10 MB. AI-based detection and advanced forensic analysis are not implemented.
 
 ## Project structure
 
@@ -86,6 +86,14 @@ The backend provides `POST /api/investigations` as a multipart form request with
 
 Related endpoints: `GET /api/investigations` lists stored records, `GET /api/investigations/{id}` returns one record, and `GET /api/investigations/{id}/image` serves that record's original image for its workspace preview. Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is not at `http://localhost:8000`.
 
+### Basic metadata analysis
+
+From an investigation workspace, select **Run Basic Analysis**. `POST /api/investigations/{id}/analyze` inspects the stored original locally and saves the latest report; `GET /api/investigations/{id}/analysis` retrieves it (returns `404` before the first run). Reanalysis recalculates from the original and replaces that investigation's single latest report. The reports are stored in the `investigation_analyses` SQLite table; `CREATE TABLE IF NOT EXISTS` initializes it without replacing existing investigation records.
+
+The report contains a SHA-256 hash of the exact original file bytes, initial file signature and format comparisons, image dimensions/aspect ratio/color mode/channels/alpha/frame count/ICC-profile presence, and available EXIF, PNG text, comments, and selected XMP fields. Missing optional metadata is reported as absent, not as evidence of manipulation. A hash helps compare exact file contents; it does not prove authenticity. Metadata can be edited or removed during normal image workflows, so metadata checks cannot reliably determine whether an image is authentic or manipulated.
+
+GPS coordinates, when available, are stored in the local report and are hidden behind an explicit disclosure in the workspace because they can expose sensitive location information. Images and metadata are not sent to external services. The analysis does not change or recompress the original file.
+
 Start PostgreSQL after configuring `.env`:
 
 ```sh
@@ -104,6 +112,6 @@ The service uses a persistent named volume. Stop it with `docker compose down` (
 | `backend/` | `uvicorn app.main:app --reload --port 8000` | FastAPI development server |
 | `backend/` | `pytest` | Backend tests |
 
-Investigation records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. The workspace currently shows uploaded status and basic image details. AI-image detection, manipulation detection, suspicious-region localization, steganalysis, scores, and forensic conclusions are intentionally not implemented.
+Investigation and analysis records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis is limited to metadata, basic decoded image structure, file signatures, and file hashing. AI-image detection, manipulation detection, suspicious-region localization, steganalysis, confidence scores, and automated authenticity conclusions are intentionally not implemented.
 
 See [docs/architecture.md](docs/architecture.md) and [backend/README.md](backend/README.md) for additional context.

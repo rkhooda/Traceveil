@@ -1,10 +1,11 @@
+import json
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.schemas.investigation import ImageMetadata, InvestigationResponse
+from app.schemas.investigation import AnalysisResponse, ImageMetadata, InvestigationResponse
 
 
 class InvestigationRepository:
@@ -30,11 +31,25 @@ class InvestigationRepository:
                 )
                 """
             )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS investigation_analyses (
+                    investigation_id TEXT PRIMARY KEY,
+                    analysis_type TEXT NOT NULL,
+                    analyzed_at TEXT NOT NULL,
+                    sha256 TEXT,
+                    status TEXT NOT NULL,
+                    report_json TEXT NOT NULL,
+                    FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE
+                )
+                """
+            )
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
         connection = sqlite3.connect(self.database_path)
         connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys = ON")
         try:
             yield connection
             connection.commit()
@@ -113,3 +128,36 @@ class InvestigationRepository:
                 "SELECT * FROM investigations ORDER BY created_at DESC, id DESC"
             ).fetchall()
         return [self._response(row) for row in rows]
+
+    def save_analysis(self, report: AnalysisResponse) -> None:
+        report_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO investigation_analyses
+                (investigation_id, analysis_type, analyzed_at, sha256, status, report_json)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(investigation_id) DO UPDATE SET
+                    analysis_type = excluded.analysis_type,
+                    analyzed_at = excluded.analyzed_at,
+                    sha256 = excluded.sha256,
+                    status = excluded.status,
+                    report_json = excluded.report_json""",
+                (
+                    report.investigation_id,
+                    report.analysis_type,
+                    report.analyzed_at.isoformat(),
+                    report.sha256,
+                    report.status,
+                    report_json,
+                ),
+            )
+
+    def get_analysis(self, investigation_id: str) -> Optional[AnalysisResponse]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT report_json FROM investigation_analyses WHERE investigation_id = ?",
+                (investigation_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return AnalysisResponse.model_validate_json(row["report_json"])

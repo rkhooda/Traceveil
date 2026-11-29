@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { formatDate, formatFileSize, getInvestigation, Investigation, investigationImageUrl } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, formatDate, formatFileSize, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl } from "@/lib/api";
 
 const plannedCapabilities = [
   { number: "01", title: "AI-generated image detection", detail: "Model-based provenance signals", icon: "✳" },
@@ -14,11 +14,15 @@ const plannedCapabilities = [
   { number: "04", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
 ];
 
-function InvestigationWorkspacePageContent() {
-  const params = useParams<{ id: string }>();
-  const id = params.id;
+function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [investigation, setInvestigation] = useState<Investigation | null>(null);
   const [error, setError] = useState("");
+  const [analysis, setAnalysis] = useState<AnalysisReport | null>(null);
+  const [analysisLoading, setAnalysisLoading] = useState(false);
+  const [analysisLookupLoading, setAnalysisLookupLoading] = useState(true);
+  const [analysisError, setAnalysisError] = useState("");
+  const [analysisLookupError, setAnalysisLookupError] = useState("");
+  const [hashCopied, setHashCopied] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -27,8 +31,46 @@ function InvestigationWorkspacePageContent() {
       .catch((loadError: unknown) => {
         if (active) setError(loadError instanceof Error ? loadError.message : "This investigation could not be loaded.");
       });
+    getInvestigationAnalysis(id)
+      .then((report) => { if (active) setAnalysis(report); })
+      .catch((loadError: unknown) => {
+        if (active) setAnalysisLookupError(loadError instanceof Error ? loadError.message : "Saved analysis could not be loaded.");
+      })
+      .finally(() => { if (active) setAnalysisLookupLoading(false); });
     return () => { active = false; };
   }, [id]);
+
+  async function runAnalysis() {
+    if (analysisLoading) return;
+    setAnalysisLoading(true);
+    setAnalysisError("");
+    try {
+      setAnalysis(await analyzeInvestigation(id));
+      setAnalysisLookupError("");
+    } catch (analysisFailure) {
+      setAnalysisError(analysisFailure instanceof Error ? analysisFailure.message : "Analysis failed. Please try again.");
+      setAnalysisLookupError("");
+      try {
+        const latest = await getInvestigationAnalysis(id);
+        if (latest) setAnalysis(latest);
+      } catch {
+        // The upload remains available; the original request error is shown above.
+      }
+    } finally {
+      setAnalysisLoading(false);
+    }
+  }
+
+  async function copyHash() {
+    if (!analysis?.sha256) return;
+    try {
+      await navigator.clipboard.writeText(analysis.sha256);
+      setHashCopied(true);
+      window.setTimeout(() => setHashCopied(false), 1800);
+    } catch {
+      setAnalysisError("Clipboard access is unavailable in this browser. Select and copy the hash manually.");
+    }
+  }
 
   return (
     <main className="app-shell">
@@ -48,9 +90,36 @@ function InvestigationWorkspacePageContent() {
             <div className="upload-success-strip"><span>✓</span><p><strong>Image uploaded successfully.</strong> The original is preserved and ready for future analysis.</p></div>
             <div className="detail-timestamp"><span>CREATED</span><strong>{formatDate(investigation.created_at)}</strong><span className="timestamp-divider" /><span>READY FOR FUTURE ANALYSIS</span></div>
 
-            <section className="image-overview-card"><div className="detail-section-heading"><div><span className="eyebrow">SOURCE IMAGE</span><h2>Image overview</h2></div><span className="original-badge">ORIGINAL · UNCHANGED</span></div><div className="image-overview-layout"><div className="detail-image-frame"><Image src={investigationImageUrl(investigation.id)} alt={`Uploaded original ${investigation.image.original_filename}`} fill unoptimized sizes="(max-width: 800px) 100vw, 65vw" /></div><div className="image-metadata"><span className="metadata-heading">FILE INFORMATION</span><div className="metadata-item"><span>Original filename</span><strong title={investigation.image.original_filename}>{investigation.image.original_filename}</strong></div><div className="metadata-item"><span>File size</span><strong>{formatFileSize(investigation.image.file_size)}</strong></div><div className="metadata-item"><span>Dimensions</span><strong>{investigation.image.width.toLocaleString()} × {investigation.image.height.toLocaleString()} px</strong></div><div className="metadata-item"><span>Image format</span><strong>{investigation.image.image_format}</strong></div><div className="metadata-item"><span>MIME type</span><strong>{investigation.image.mime_type}</strong></div><div className="metadata-footnote">Basic file properties only. EXIF metadata is not retained.</div></div></div></section>
+            <section className="image-overview-card"><div className="detail-section-heading"><div><span className="eyebrow">SOURCE IMAGE</span><h2>Image overview</h2></div><span className="original-badge">ORIGINAL · UNCHANGED</span></div><div className="image-overview-layout"><div className="detail-image-frame"><Image src={investigationImageUrl(investigation.id)} alt={`Uploaded original ${investigation.image.original_filename}`} fill unoptimized sizes="(max-width: 800px) 100vw, 65vw" /></div><div className="image-metadata"><span className="metadata-heading">FILE INFORMATION</span><div className="metadata-item"><span>Original filename</span><strong title={investigation.image.original_filename}>{investigation.image.original_filename}</strong></div><div className="metadata-item"><span>File size</span><strong>{formatFileSize(investigation.image.file_size)}</strong></div><div className="metadata-item"><span>Dimensions</span><strong>{investigation.image.width.toLocaleString()} × {investigation.image.height.toLocaleString()} px</strong></div><div className="metadata-item"><span>Image format</span><strong>{investigation.image.image_format}</strong></div><div className="metadata-item"><span>MIME type</span><strong>{investigation.image.mime_type}</strong></div><div className="metadata-footnote">Original bytes are preserved. Metadata is extracted only when analysis is run.</div></div></div></section>
 
-            <section className="analysis-section"><div className="analysis-heading"><div><span className="eyebrow">FORENSIC REVIEW</span><h2>Analysis capabilities</h2><p>This image has not been analyzed. Forensic tools are planned for a future phase.</p></div><span className="not-analyzed-badge"><i />NOT ANALYZED</span></div><div className="capability-grid">{plannedCapabilities.map((capability) => <article className="capability-card" key={capability.number}><div className="capability-top"><span>{capability.number}</span><span className="capability-icon">{capability.icon}</span></div><h3>{capability.title}</h3><p>{capability.detail}</p><span className="coming-soon">COMING IN A FUTURE PHASE</span></article>)}</div><div className="analysis-disclaimer"><span>i</span><p>No confidence scores, detection results, or forensic conclusions are available for this investigation.</p></div></section>
+            <section className="analysis-section" aria-labelledby="analysis-title">
+              <div className="analysis-heading"><div><span className="eyebrow">LOCAL FORENSIC REVIEW</span><h2 id="analysis-title">Basic metadata analysis</h2><p>Inspects the stored original locally. Metadata alone cannot establish image authenticity.</p></div><button className="primary-action analysis-action" type="button" onClick={() => void runAnalysis()} disabled={analysisLoading || analysisLookupLoading}><span>{analysisLoading ? <span className="button-spinner" /> : "⌕"}</span>{analysisLoading ? "Analyzing original…" : analysis ? "Run analysis again" : "Run Basic Analysis"}</button></div>
+              {analysisLookupLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Checking for a saved report…</div>}
+              {analysisLookupError && <div className="analysis-error" role="alert"><strong>Saved report unavailable.</strong> {analysisLookupError}</div>}
+              {analysisError && <div className="analysis-error" role="alert"><strong>Analysis request failed.</strong> {analysisError}</div>}
+              {!analysisLookupLoading && !analysis && !analysisError && !analysisLookupError && <div className="analysis-empty"><span className="empty-analysis-icon">⌁</span><div><strong>Analysis has not been run</strong><p>Run a basic inspection to calculate the file hash and review image properties and available metadata.</p></div></div>}
+              {analysisLoading && <div className="analysis-progress" role="status"><span className="button-spinner" />Reading the original file and extracting metadata locally…</div>}
+              {analysis?.status === "failed" && <div className="analysis-failed" role="alert"><span>!</span><div><strong>The last analysis did not complete.</strong><p>{analysis.error || "The stored original could not be analyzed."}</p><small>The original upload remains unchanged. You can retry the analysis.</small></div></div>}
+              {analysis?.status === "completed" && analysis.metadata && analysis.signature && <div className="analysis-report">
+                <div className="report-status-line"><span className="completed-status"><i />ANALYSIS COMPLETE</span><span>Run {formatDate(analysis.analyzed_at)}</span><code>{analysis.analysis_type}</code></div>
+
+                <section className="report-card integrity-card"><div className="report-card-heading"><div><span className="eyebrow">FILE INTEGRITY</span><h3>Exact file fingerprint</h3></div><span className="integrity-mark">SHA-256</span></div><p className="hash-explanation">This hash was calculated from the exact stored original bytes. Matching hashes identify byte-identical files; a hash does not prove image authenticity.</p><div className="hash-row"><code>{analysis.sha256}</code><button type="button" className="copy-hash-button" onClick={() => void copyHash()} aria-label="Copy SHA-256 hash">{hashCopied ? "Copied" : "Copy hash"}</button></div><div className="signature-grid"><div className="signature-cell"><span>Detected signature</span><strong>{analysis.signature.detected_signature || "Unrecognized"}</strong><small>{analysis.signature.signature_hex || "No signature bytes"}</small></div><div className="signature-cell"><span>Decoded format</span><strong>{analysis.signature.decoded_format}</strong><small>Image decoder result</small></div><div className="signature-cell"><span>File extension</span><strong>{analysis.signature.file_extension}</strong><small className={analysis.signature.extension_matches_format ? "match-label" : "mismatch-label"}>{analysis.signature.extension_matches_format ? "Matches decoded format" : "Does not match decoded format"}</small></div><div className="signature-cell"><span>Declared MIME type</span><strong>{analysis.signature.declared_mime_type}</strong><small className={analysis.signature.mime_matches_format ? "match-label" : "mismatch-label"}>{analysis.signature.mime_matches_format ? "Matches decoded format" : "Does not match decoded format"}</small></div></div></section>
+
+                <div className="report-section-title"><div><span className="eyebrow">EXTRACTED DATA</span><h3>Image metadata</h3></div><span>Values are read from the uploaded original</span></div>
+                {!analysis.metadata.exif.present && !analysis.metadata.other.software && !analysis.metadata.other.description && !analysis.metadata.other.comment && !analysis.metadata.other.xmp_present && !analysis.metadata.image.icc_profile_present && Object.keys(analysis.metadata.other.png_text).length === 0 && <div className="no-metadata-state">No optional metadata was available. Basic decoded image properties are still listed below; metadata absence is common and is not, by itself, suspicious.</div>}
+                <div className="metadata-disclosures">
+                  <details className="metadata-disclosure" open><summary><span>Image properties</span><small>{analysis.metadata.image.width} × {analysis.metadata.image.height} · {analysis.metadata.image.color_mode}</small></summary><div className="metadata-grid"><div className="report-meta-item"><span>Decoded format</span><strong>{analysis.metadata.image.decoded_format}</strong></div><div className="report-meta-item"><span>Dimensions</span><strong>{analysis.metadata.image.width.toLocaleString()} × {analysis.metadata.image.height.toLocaleString()} px</strong></div><div className="report-meta-item"><span>Aspect ratio</span><strong>{analysis.metadata.image.aspect_ratio.toFixed(4).replace(/0+$/, "").replace(/\.$/, "")}:1</strong></div><div className="report-meta-item"><span>Color mode / channels</span><strong>{analysis.metadata.image.color_mode} / {analysis.metadata.image.channels}</strong></div><div className="report-meta-item"><span>Alpha or transparency</span><strong>{analysis.metadata.image.has_alpha_channel ? "Present" : "Not present"}</strong></div><div className="report-meta-item"><span>Frames</span><strong>{analysis.metadata.image.frame_count}{analysis.metadata.image.has_multiple_frames ? " (multiple)" : ""}</strong></div><div className="report-meta-item"><span>File size</span><strong>{formatFileSize(analysis.metadata.image.file_size)}</strong></div><div className="report-meta-item"><span>ICC color profile</span><strong>{analysis.metadata.image.icc_profile_present ? "Present" : "Not present"}</strong></div></div></details>
+                  <details className="metadata-disclosure"><summary><span>Camera & capture</span><small>{analysis.metadata.exif.present ? "EXIF available" : "No EXIF found"}</small></summary><div className="metadata-grid">{[["Camera make", analysis.metadata.exif.camera_make], ["Camera model", analysis.metadata.exif.camera_model], ["Lens", analysis.metadata.exif.lens_model], ["Captured at", analysis.metadata.exif.captured_at], ["Exposure time", analysis.metadata.exif.exposure_time], ["Aperture", analysis.metadata.exif.aperture], ["ISO", analysis.metadata.exif.iso], ["Focal length", analysis.metadata.exif.focal_length], ["Orientation", analysis.metadata.exif.orientation]].map(([label, value]) => <div className="report-meta-item" key={label}><span>{label}</span><strong>{value || "Not present"}</strong></div>)}</div>{analysis.metadata.exif.additional_fields && Object.keys(analysis.metadata.exif.additional_fields).length > 0 && <details className="additional-metadata"><summary>Other readable EXIF fields ({Object.keys(analysis.metadata.exif.additional_fields).length})</summary><div className="metadata-grid">{Object.entries(analysis.metadata.exif.additional_fields).map(([label, value]) => <div className="report-meta-item" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div></details>}{analysis.metadata.exif.gps_present && <details className="gps-disclosure"><summary>Location metadata detected · inspect sensitive details</summary><p>GPS values can reveal where an image was captured. They are hidden until you open this section and are not shown elsewhere in the report.</p>{analysis.metadata.exif.gps_details?.latitude != null && analysis.metadata.exif.gps_details?.longitude != null ? <div className="gps-coordinates"><span>Latitude</span><strong>{analysis.metadata.exif.gps_details.latitude.toFixed(6)}</strong><span>Longitude</span><strong>{analysis.metadata.exif.gps_details.longitude.toFixed(6)}</strong>{analysis.metadata.exif.gps_details.altitude_meters != null && <><span>Altitude</span><strong>{analysis.metadata.exif.gps_details.altitude_meters.toFixed(1)} m</strong></>}</div> : <small>Location fields are present, but readable coordinates were not available.</small>}</details>}</details>
+                  <details className="metadata-disclosure"><summary><span>Software & embedded text</span><small>{analysis.metadata.other.software || (analysis.metadata.other.xmp_present ? "XMP present" : "Metadata fields")}</small></summary><div className="metadata-grid">{[["Software", analysis.metadata.other.software], ["Description", analysis.metadata.other.description], ["Comment", analysis.metadata.other.comment], ["XMP packet", analysis.metadata.other.xmp_present ? "Present" : "Not present"]].map(([label, value]) => <div className="report-meta-item" key={label}><span>{label}</span><strong>{value || "Not present"}</strong></div>)}</div>{Object.keys(analysis.metadata.other.png_text).length > 0 && <details className="additional-metadata"><summary>PNG text chunks ({Object.keys(analysis.metadata.other.png_text).length})</summary><div className="metadata-grid">{Object.entries(analysis.metadata.other.png_text).map(([label, value]) => <div className="report-meta-item" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div></details>}{Object.keys(analysis.metadata.other.xmp_fields).length > 0 && <details className="additional-metadata"><summary>Readable XMP fields ({Object.keys(analysis.metadata.other.xmp_fields).length})</summary><div className="metadata-grid">{Object.entries(analysis.metadata.other.xmp_fields).map(([label, value]) => <div className="report-meta-item" key={label}><span>{label}</span><strong>{value}</strong></div>)}</div></details>}</details>
+                </div>
+
+                <div className="observations-heading"><div><span className="eyebrow">BASIC CHECKS</span><h3>Forensic observations</h3></div><span>{analysis.observations.length} observations</span></div>
+                {analysis.observations.length ? <ul className="observation-list">{analysis.observations.map((observation, index) => <li className="observation-card" key={`${observation.title}-${index}`}><span className={`observation-symbol ${observation.category}`}>{observation.category === "format_inconsistency" ? "!" : observation.category === "requires_review" ? "◇" : "i"}</span><div><strong>{observation.title}</strong><p>{observation.explanation}</p></div><span className={`observation-category ${observation.category}`}>{observation.category.replaceAll("_", " ")}</span></li>)}</ul> : <div className="no-metadata-state">No metadata or observations were available for this image.</div>}
+                <p className="report-limitation">These checks describe file properties and metadata only. They do not determine whether an image is authentic or manipulated.</p>
+              </div>}
+            </section>
+
+            <section className="analysis-section future-analysis"><div className="analysis-heading"><div><span className="eyebrow">PLANNED CAPABILITIES</span><h2>Future forensic analysis</h2><p>These capabilities are not part of the current basic report.</p></div><span className="not-analyzed-badge"><i />NOT AVAILABLE</span></div><div className="capability-grid">{plannedCapabilities.map((capability) => <article className="capability-card" key={capability.number}><div className="capability-top"><span>{capability.number}</span><span className="capability-icon">{capability.icon}</span></div><h3>{capability.title}</h3><p>{capability.detail}</p><span className="coming-soon">COMING IN A FUTURE PHASE</span></article>)}</div></section>
           </>}
           <footer className="footer"><span>TRACEVEIL <span className="footer-version">FOUNDATION PREVIEW</span></span><span>Digital evidence deserves a closer look.</span></footer>
         </div>
@@ -59,6 +128,11 @@ function InvestigationWorkspacePageContent() {
   );
 }
 
+function InvestigationRoute() {
+  const params = useParams<{ id: string }>();
+  return <InvestigationWorkspacePageContent key={params.id} id={params.id} />;
+}
+
 export default function InvestigationWorkspacePage() {
-  return <Suspense fallback={<main className="detail-loading"><span className="button-spinner" />Loading investigation…</main>}><InvestigationWorkspacePageContent /></Suspense>;
+  return <Suspense fallback={<main className="detail-loading"><span className="button-spinner" />Loading investigation…</main>}><InvestigationRoute /></Suspense>;
 }

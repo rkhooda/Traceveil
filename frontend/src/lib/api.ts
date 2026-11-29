@@ -14,6 +14,72 @@ export type Investigation = {
   };
 };
 
+export type ForensicObservation = {
+  title: string;
+  explanation: string;
+  category: "informational" | "requires_review" | "format_inconsistency";
+};
+
+export type AnalysisReport = {
+  investigation_id: string;
+  analysis_type: string;
+  analyzed_at: string;
+  status: "completed" | "failed";
+  sha256: string | null;
+  signature: {
+    file_extension: string;
+    declared_mime_type: string;
+    signature_hex: string;
+    detected_signature: string | null;
+    decoded_format: string;
+    extension_matches_format: boolean;
+    mime_matches_format: boolean;
+    signature_matches_format: boolean;
+  } | null;
+  metadata: {
+    image: {
+      image_format: string;
+      width: number;
+      height: number;
+      aspect_ratio: number;
+      color_mode: string;
+      channels: number;
+      has_alpha_channel: boolean;
+      frame_count: number;
+      has_multiple_frames: boolean;
+      file_size: number;
+      file_extension: string;
+      decoded_format: string;
+      icc_profile_present: boolean;
+    };
+    exif: {
+      present: boolean;
+      camera_make: string | null;
+      camera_model: string | null;
+      lens_model: string | null;
+      captured_at: string | null;
+      exposure_time: string | null;
+      aperture: string | null;
+      iso: string | null;
+      focal_length: string | null;
+      orientation: string | null;
+      gps_present: boolean;
+      gps_details: { latitude: number | null; longitude: number | null; altitude_meters: number | null } | null;
+      additional_fields: Record<string, string>;
+    };
+    other: {
+      software: string | null;
+      description: string | null;
+      comment: string | null;
+      png_text: Record<string, string>;
+      xmp_present: boolean;
+      xmp_fields: Record<string, string>;
+    };
+  } | null;
+  observations: ForensicObservation[];
+  error: string | null;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -50,6 +116,19 @@ export async function getInvestigation(id: string): Promise<Investigation> {
   const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}`, { cache: "no-store" });
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as Investigation;
+}
+
+export async function analyzeInvestigation(id: string): Promise<AnalysisReport> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/analyze`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as AnalysisReport;
+}
+
+export async function getInvestigationAnalysis(id: string): Promise<AnalysisReport | null> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/analysis`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as AnalysisReport;
 }
 
 export function investigationImageUrl(id: string): string {

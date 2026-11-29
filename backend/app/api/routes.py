@@ -6,14 +6,16 @@ import uuid
 import warnings
 from pathlib import Path, PurePosixPath
 from typing import Optional
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import InvestigationListResponse, InvestigationResponse
+from app.schemas.investigation import AnalysisResponse, InvestigationListResponse, InvestigationResponse
 from app.services.investigations import InvestigationRepository
+from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
 
 router = APIRouter()
 MAX_CHUNK_SIZE = 64 * 1024
@@ -33,6 +35,19 @@ def health_check() -> dict[str, str]:
 
 def repository(settings: Settings) -> InvestigationRepository:
     return InvestigationRepository(settings.database_path)
+
+
+def stored_image_path(settings: Settings, investigation_id: str, storage_filename: str) -> Path:
+    storage_root = settings.storage_dir.resolve()
+    candidate = Path(storage_filename)
+    if candidate.name != storage_filename or candidate.suffix.lower() not in ALLOWED_TYPES:
+        raise HTTPException(status_code=404, detail="Stored image is unavailable.")
+    if candidate.name != f"{investigation_id}{candidate.suffix.lower()}":
+        raise HTTPException(status_code=404, detail="Stored image is unavailable.")
+    image_path = (storage_root / candidate).resolve()
+    if not image_path.is_relative_to(storage_root) or not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Stored image is unavailable.")
+    return image_path
 
 
 def upload_limit_label(maximum_bytes: int) -> str:
@@ -154,12 +169,64 @@ def get_investigation_image(
     row = repository(settings).get(investigation_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Investigation not found.")
-    image_path = settings.storage_dir / row["storage_filename"]
-    if not image_path.is_file():
-        raise HTTPException(status_code=404, detail="Stored image is unavailable.")
+    image_path = stored_image_path(settings, investigation_id, row["storage_filename"])
     return FileResponse(
         image_path,
         media_type=row["mime_type"],
         filename=row["original_filename"],
         content_disposition_type="inline",
     )
+
+
+@router.post(
+    "/investigations/{investigation_id}/analyze",
+    response_model=AnalysisResponse,
+    tags=["analysis"],
+)
+async def analyze_investigation(
+    investigation_id: str,
+    settings: Settings = Depends(get_settings),
+) -> AnalysisResponse:
+    data = repository(settings)
+    record = data.get(investigation_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    image_path = stored_image_path(settings, investigation_id, record["storage_filename"])
+    try:
+        report = await asyncio.to_thread(
+            analyze_image,
+            investigation_id=investigation_id,
+            path=image_path,
+            original_filename=record["original_filename"],
+            declared_mime_type=record["mime_type"],
+        )
+    except ImageAnalysisError as error:
+        failed_report = AnalysisResponse(
+            investigation_id=investigation_id,
+            analysis_type=ANALYSIS_TYPE,
+            analyzed_at=datetime.now(timezone.utc),
+            status="failed",
+            error=str(error),
+        )
+        data.save_analysis(failed_report)
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    data.save_analysis(report)
+    return report
+
+
+@router.get(
+    "/investigations/{investigation_id}/analysis",
+    response_model=AnalysisResponse,
+    tags=["analysis"],
+)
+def get_investigation_analysis(
+    investigation_id: str,
+    settings: Settings = Depends(get_settings),
+) -> AnalysisResponse:
+    data = repository(settings)
+    if data.get(investigation_id) is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    report = data.get_analysis(investigation_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="Analysis has not been run.")
+    return report
