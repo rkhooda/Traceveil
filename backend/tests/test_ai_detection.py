@@ -176,9 +176,12 @@ def test_inference_failure_stores_safe_status(detection_client, monkeypatch):
     assert client.get(f"/api/investigations/{created['id']}/ai-detection").json()["status"] == "failed"
 
 
-def test_missing_model_dependencies_are_reported_as_unavailable(tmp_path):
+def test_missing_model_dependencies_are_reported_as_unavailable(tmp_path, monkeypatch):
     settings = Settings(database_path=tmp_path / "db.sqlite3", storage_dir=tmp_path / "storage")
     detector = SmaugDetector(settings)
+    # Simulate a base-only installation even when this test environment has the optional runtime.
+    import sys
+    monkeypatch.setitem(sys.modules, "torch", None)
     with pytest.raises(ModelUnavailableError):
         detector._load_model()
 

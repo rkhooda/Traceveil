@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChangeEvent, DragEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import { createInvestigation, formatFileSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/api";
+import ThemeToggle from "@/components/ThemeToggle";
 const ACCEPTED_TYPES: Record<string, string> = {
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -39,7 +40,7 @@ export default function NewInvestigationPage() {
     if (!file) return;
     const extension = `.${file.name.split(".").pop()?.toLowerCase() || ""}`;
     if (!(extension in ACCEPTED_TYPES) || file.type !== ACCEPTED_TYPES[extension]) {
-      setError("Choose a JPEG, PNG, or WebP image. The file type and MIME type must match.");
+      setError("Choose a JPEG, PNG, or WebP image.");
       return;
     }
     if (file.size > MAX_UPLOAD_SIZE_BYTES) {
@@ -101,7 +102,7 @@ export default function NewInvestigationPage() {
     <main className="flow-shell">
       <header className="flow-topbar">
         <Link className="brand" href="/"><span className="brand-mark"><i /><i /><i /><i /></span><span>traceveil</span><span className="brand-beta">BETA</span></Link>
-        <Link href="/" className="flow-back-link">← <span>Back to workspace</span></Link>
+        <div className="topbar-right"><ThemeToggle /><Link href="/" className="flow-back-link">← <span>Back to workspace</span></Link></div>
       </header>
       <div className="flow-content">
         <div className="flow-breadcrumb">WORKSPACE <span>/</span> NEW INVESTIGATION</div>
@@ -133,12 +134,12 @@ export default function NewInvestigationPage() {
                 <div className="dropzone-empty"><span className="dropzone-icon">↥</span><strong>Drop your image here</strong><span className="dropzone-copy">or <span className="browse-link">browse files</span> from your device</span><span className="format-chips"><i>JPG</i><i>PNG</i><i>WEBP</i><i>MAX {MAX_UPLOAD_SIZE_LABEL}</i></span></div>
               )}
             </div>
-            <div className="upload-privacy"><span>◉</span><p>Original image stored unchanged in your local Traceveil workspace.<br /><small>Images are not analyzed in this phase.</small></p><span className="privacy-lock">PRIVATE</span></div>
+            <div className="upload-privacy"><span>◉</span><p>Your original stays unchanged. Checks run after you add it.</p></div>
             {error && <div className="form-error" role="alert"><span>!</span><p>{error}</p><button type="button" aria-label="Dismiss error" onClick={() => setError("")}>×</button></div>}
             <div className="upload-actions"><Link className="secondary-action" href="/">Cancel</Link><button className="primary-action" type="button" disabled={!selection || uploading} onClick={() => void submit()}>{uploading ? <><span className="button-spinner" />Uploading original…</> : <>Create investigation <span>→</span></>}</button></div>
           </section>
 
-          <aside className="upload-side-card"><div className="side-card-heading"><span>BEFORE YOU BEGIN</span><span className="side-shield">◇</span></div><h3>A clear starting point.</h3><p>Traceveil records the source image and its basic file properties. Forensic analysis is a separate future phase.</p><div className="side-rule" /><div className="requirement-row"><span className="requirement-check">✓</span><div><strong>Supported formats</strong><small>JPEG, PNG, WebP</small></div></div><div className="requirement-row"><span className="requirement-check">✓</span><div><strong>Maximum file size</strong><small>{MAX_UPLOAD_SIZE_LABEL} per image</small></div></div><div className="requirement-row"><span className="requirement-check">✓</span><div><strong>Original preserved</strong><small>No recompression or edits</small></div></div><div className="side-note"><span>i</span><p>Only image format and dimensions are read. EXIF metadata is not saved in the investigation record.</p></div></aside>
+          <aside className="upload-side-card"><div className="side-card-heading"><span>IMAGE REQUIREMENTS</span></div><div className="requirement-row"><span className="requirement-check">✓</span><div><strong>File type</strong><small>JPEG, PNG, or WebP</small></div></div><div className="requirement-row"><span className="requirement-check">✓</span><div><strong>Maximum size</strong><small>{MAX_UPLOAD_SIZE_LABEL}</small></div></div><div className="side-note"><p>Traceveil keeps the uploaded original unchanged. Analysis results are clues, not a final verdict.</p></div></aside>
         </div>
         <footer className="flow-footer"><span>TRACEVEIL <i>FOUNDATION PREVIEW</i></span><span>Digital evidence deserves a closer look.</span></footer>
       </div>
