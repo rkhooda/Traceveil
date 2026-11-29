@@ -80,6 +80,23 @@ export type AnalysisReport = {
   error: string | null;
 };
 
+export type AIDetectionReport = {
+  investigation_id: string;
+  analysis_type: string;
+  model_id: string;
+  model_revision: string | null;
+  predicted_class: "ai_generated" | "photographic" | "inconclusive" | null;
+  ai_generated_score: number | null;
+  photographic_score: number | null;
+  score_kind: string;
+  decision_threshold: number;
+  inconclusive_margin: number;
+  analyzed_at: string;
+  inference_duration_ms: number | null;
+  status: "completed" | "unavailable" | "failed";
+  error: string | null;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -129,6 +146,19 @@ export async function getInvestigationAnalysis(id: string): Promise<AnalysisRepo
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as AnalysisReport;
+}
+
+export async function detectAIImage(id: string): Promise<AIDetectionReport> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/ai-detection`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as AIDetectionReport;
+}
+
+export async function getAIDetection(id: string): Promise<AIDetectionReport | null> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/ai-detection`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as AIDetectionReport;
 }
 
 export function investigationImageUrl(id: string): string {

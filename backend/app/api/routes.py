@@ -13,11 +13,18 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import AnalysisResponse, InvestigationListResponse, InvestigationResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, InvestigationListResponse, InvestigationResponse
 from app.services.investigations import InvestigationRepository
 from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
+from app.services.ai_detection import (
+    ANALYSIS_TYPE as AI_DETECTION_TYPE,
+    DetectionInferenceError,
+    ModelUnavailableError,
+    SmaugDetector,
+)
 
 router = APIRouter()
+_ai_detectors: dict[tuple[str, str, str, str, str, str], SmaugDetector] = {}
 MAX_CHUNK_SIZE = 64 * 1024
 ALLOWED_TYPES = {
     ".jpg": ("image/jpeg", "JPEG"),
@@ -35,6 +42,20 @@ def health_check() -> dict[str, str]:
 
 def repository(settings: Settings) -> InvestigationRepository:
     return InvestigationRepository(settings.database_path)
+
+
+def ai_detector(settings: Settings) -> SmaugDetector:
+    key = (
+        settings.ai_detection_model_id,
+        settings.ai_detection_model_revision,
+        str(settings.ai_detection_model_path or ""),
+        str(settings.ai_detection_cache_dir),
+        settings.ai_detection_device,
+        str(settings.ai_detection_inconclusive_margin),
+    )
+    if key not in _ai_detectors:
+        _ai_detectors[key] = SmaugDetector(settings)
+    return _ai_detectors[key]
 
 
 def stored_image_path(settings: Settings, investigation_id: str, storage_filename: str) -> Path:
@@ -229,4 +250,66 @@ def get_investigation_analysis(
     report = data.get_analysis(investigation_id)
     if report is None:
         raise HTTPException(status_code=404, detail="Analysis has not been run.")
+    return report
+
+
+@router.post(
+    "/investigations/{investigation_id}/ai-detection",
+    response_model=AIDetectionResponse,
+    tags=["ai-detection"],
+)
+async def run_ai_detection(
+    investigation_id: str,
+    settings: Settings = Depends(get_settings),
+) -> AIDetectionResponse:
+    data = repository(settings)
+    record = data.get(investigation_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    image_path = stored_image_path(settings, investigation_id, record["storage_filename"])
+    detector = ai_detector(settings)
+    try:
+        report = await asyncio.to_thread(detector.detect, investigation_id=investigation_id, path=image_path)
+    except ModelUnavailableError as error:
+        data.save_ai_detection(AIDetectionResponse(
+            investigation_id=investigation_id,
+            analysis_type=AI_DETECTION_TYPE,
+            model_id=settings.ai_detection_model_id,
+            model_revision=settings.ai_detection_model_revision,
+            analyzed_at=datetime.now(timezone.utc),
+            status="unavailable",
+            error=str(error),
+        ))
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except DetectionInferenceError as error:
+        data.save_ai_detection(AIDetectionResponse(
+            investigation_id=investigation_id,
+            analysis_type=AI_DETECTION_TYPE,
+            model_id=settings.ai_detection_model_id,
+            model_revision=settings.ai_detection_model_revision,
+            analyzed_at=datetime.now(timezone.utc),
+            status="failed",
+            error=str(error),
+        ))
+        code = 422 if "unsupported format" in str(error).lower() or "could not be decoded" in str(error).lower() else 500
+        raise HTTPException(status_code=code, detail=str(error)) from error
+    data.save_ai_detection(report)
+    return report
+
+
+@router.get(
+    "/investigations/{investigation_id}/ai-detection",
+    response_model=AIDetectionResponse,
+    tags=["ai-detection"],
+)
+def get_ai_detection(
+    investigation_id: str,
+    settings: Settings = Depends(get_settings),
+) -> AIDetectionResponse:
+    data = repository(settings)
+    if data.get(investigation_id) is None:
+        raise HTTPException(status_code=404, detail="Investigation not found.")
+    report = data.get_ai_detection(investigation_id)
+    if report is None:
+        raise HTTPException(status_code=404, detail="AI detection has not been run.")
     return report

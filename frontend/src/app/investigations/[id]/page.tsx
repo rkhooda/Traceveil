@@ -5,13 +5,12 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { analyzeInvestigation, AnalysisReport, formatDate, formatFileSize, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl } from "@/lib/api";
 
 const plannedCapabilities = [
-  { number: "01", title: "AI-generated image detection", detail: "Model-based provenance signals", icon: "✳" },
-  { number: "02", title: "Image manipulation detection", detail: "Integrity and edit analysis", icon: "◌" },
-  { number: "03", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
-  { number: "04", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
+  { number: "01", title: "Image manipulation detection", detail: "Integrity and edit analysis", icon: "◌" },
+  { number: "02", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
+  { number: "03", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
 ];
 
 function InvestigationWorkspacePageContent({ id }: { id: string }) {
@@ -23,6 +22,10 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [analysisError, setAnalysisError] = useState("");
   const [analysisLookupError, setAnalysisLookupError] = useState("");
   const [hashCopied, setHashCopied] = useState(false);
+  const [aiDetection, setAiDetection] = useState<AIDetectionReport | null>(null);
+  const [aiDetectionLoading, setAiDetectionLoading] = useState(false);
+  const [aiDetectionLookupLoading, setAiDetectionLookupLoading] = useState(true);
+  const [aiDetectionError, setAiDetectionError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -37,6 +40,12 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
         if (active) setAnalysisLookupError(loadError instanceof Error ? loadError.message : "Saved analysis could not be loaded.");
       })
       .finally(() => { if (active) setAnalysisLookupLoading(false); });
+    getAIDetection(id)
+      .then((report) => { if (active) setAiDetection(report); })
+      .catch((loadError: unknown) => {
+        if (active) setAiDetectionError(loadError instanceof Error ? loadError.message : "Saved AI detection could not be loaded.");
+      })
+      .finally(() => { if (active) setAiDetectionLookupLoading(false); });
     return () => { active = false; };
   }, [id]);
 
@@ -58,6 +67,25 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
       }
     } finally {
       setAnalysisLoading(false);
+    }
+  }
+
+  async function runAIDetection() {
+    if (aiDetectionLoading) return;
+    setAiDetectionLoading(true);
+    setAiDetectionError("");
+    try {
+      setAiDetection(await detectAIImage(id));
+    } catch (detectionFailure) {
+      setAiDetectionError(detectionFailure instanceof Error ? detectionFailure.message : "AI detection failed. Please try again.");
+      try {
+        const latest = await getAIDetection(id);
+        if (latest) setAiDetection(latest);
+      } catch {
+        // Keep the original request error visible and allow the user to retry.
+      }
+    } finally {
+      setAiDetectionLoading(false);
     }
   }
 
@@ -88,7 +116,7 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
           {error ? <div className="detail-error" role="alert"><span className="eyebrow">INVESTIGATION UNAVAILABLE</span><h1>We couldn’t open this workspace.</h1><p>{error}</p><Link className="primary-action" href="/">Return to overview</Link></div> : !investigation ? <div className="detail-loading" role="status"><span className="button-spinner" />Loading investigation…</div> : <>
             <div className="detail-title-row"><div><div className="eyebrow"><span className="pulse" />INVESTIGATION WORKSPACE</div><h1>{investigation.image.original_filename}</h1><p className="detail-id">ID <code>{investigation.id}</code></p></div><span className="uploaded-status status-large"><i />{investigation.status}</span></div>
             <div className="upload-success-strip"><span>✓</span><p><strong>Image uploaded successfully.</strong> The original is preserved and ready for future analysis.</p></div>
-            <div className="detail-timestamp"><span>CREATED</span><strong>{formatDate(investigation.created_at)}</strong><span className="timestamp-divider" /><span>READY FOR FUTURE ANALYSIS</span></div>
+            <div className="detail-timestamp"><span>CREATED</span><strong>{formatDate(investigation.created_at)}</strong><span className="timestamp-divider" /><span>READY FOR FORENSIC REVIEW</span></div>
 
             <section className="image-overview-card"><div className="detail-section-heading"><div><span className="eyebrow">SOURCE IMAGE</span><h2>Image overview</h2></div><span className="original-badge">ORIGINAL · UNCHANGED</span></div><div className="image-overview-layout"><div className="detail-image-frame"><Image src={investigationImageUrl(investigation.id)} alt={`Uploaded original ${investigation.image.original_filename}`} fill unoptimized sizes="(max-width: 800px) 100vw, 65vw" /></div><div className="image-metadata"><span className="metadata-heading">FILE INFORMATION</span><div className="metadata-item"><span>Original filename</span><strong title={investigation.image.original_filename}>{investigation.image.original_filename}</strong></div><div className="metadata-item"><span>File size</span><strong>{formatFileSize(investigation.image.file_size)}</strong></div><div className="metadata-item"><span>Dimensions</span><strong>{investigation.image.width.toLocaleString()} × {investigation.image.height.toLocaleString()} px</strong></div><div className="metadata-item"><span>Image format</span><strong>{investigation.image.image_format}</strong></div><div className="metadata-item"><span>MIME type</span><strong>{investigation.image.mime_type}</strong></div><div className="metadata-footnote">Original bytes are preserved. Metadata is extracted only when analysis is run.</div></div></div></section>
 
@@ -116,6 +144,26 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
                 <div className="observations-heading"><div><span className="eyebrow">BASIC CHECKS</span><h3>Forensic observations</h3></div><span>{analysis.observations.length} observations</span></div>
                 {analysis.observations.length ? <ul className="observation-list">{analysis.observations.map((observation, index) => <li className="observation-card" key={`${observation.title}-${index}`}><span className={`observation-symbol ${observation.category}`}>{observation.category === "format_inconsistency" ? "!" : observation.category === "requires_review" ? "◇" : "i"}</span><div><strong>{observation.title}</strong><p>{observation.explanation}</p></div><span className={`observation-category ${observation.category}`}>{observation.category.replaceAll("_", " ")}</span></li>)}</ul> : <div className="no-metadata-state">No metadata or observations were available for this image.</div>}
                 <p className="report-limitation">These checks describe file properties and metadata only. They do not determine whether an image is authentic or manipulated.</p>
+              </div>}
+            </section>
+
+            <section className="analysis-section ai-detection-section" aria-labelledby="ai-detection-title">
+              <div className="analysis-heading"><div><span className="eyebrow">LOCAL MODEL INFERENCE</span><h2 id="ai-detection-title">AI-generated image detection</h2><p>Smaug analyzes the preserved original locally. Its score is a model output, not proof of image origin.</p></div><button className="primary-action analysis-action" type="button" onClick={() => void runAIDetection()} disabled={aiDetectionLoading || aiDetectionLookupLoading}><span>{aiDetectionLoading ? <span className="button-spinner" /> : "✳"}</span>{aiDetectionLoading ? "Running local model…" : aiDetection ? "Run detection again" : "Run AI Image Detection"}</button></div>
+              {aiDetectionLookupLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Checking for a saved model result…</div>}
+              {aiDetectionError && <div className="analysis-error" role="alert"><strong>AI detection request failed.</strong> {aiDetectionError}</div>}
+              {!aiDetectionLookupLoading && !aiDetection && !aiDetectionError && <div className="analysis-empty"><span className="empty-analysis-icon">✳</span><div><strong>AI detection has not been run</strong><p>Run the local pretrained model to receive a prediction and model score for this image.</p></div></div>}
+              {aiDetectionLoading && <div className="analysis-progress" role="status"><span className="button-spinner" />Loading the detector if needed, then analyzing the unchanged original locally…</div>}
+              {aiDetection && <div className="ai-detection-report">
+                <div className="report-status-line"><span className={aiDetection.status === "completed" ? "completed-status" : "detection-unavailable-status"}><i />{aiDetection.status === "completed" ? "MODEL ANALYSIS COMPLETE" : aiDetection.status === "unavailable" ? "MODEL UNAVAILABLE" : "ANALYSIS FAILED"}</span><span>{formatDate(aiDetection.analyzed_at)}</span><code>{aiDetection.analysis_type}</code></div>
+                {aiDetection.status === "completed" ? <>
+                  <div className={`ai-prediction-card ${aiDetection.predicted_class || "inconclusive"}`}>
+                    <div><span className="eyebrow">MODEL PREDICTION</span><h3>{aiDetection.predicted_class === "ai_generated" ? "Likely AI-generated" : aiDetection.predicted_class === "photographic" ? "Likely photographic" : "Inconclusive"}</h3><p>This is a prediction from one detector and should be reviewed alongside other evidence.</p></div>
+                    <div className="ai-score-pair">{aiDetection.ai_generated_score !== null && <div><span>AI-generated model score</span><strong>{(aiDetection.ai_generated_score * 100).toFixed(1)}%</strong></div>}{aiDetection.photographic_score !== null && <div><span>Photographic model score</span><strong>{(aiDetection.photographic_score * 100).toFixed(1)}%</strong></div>}</div>
+                  </div>
+                  <div className="ai-model-details"><div><span>Model</span><strong>{aiDetection.model_id}</strong></div><div><span>Revision</span><strong title={aiDetection.model_revision || undefined}>{aiDetection.model_revision?.slice(0, 12) || "Not reported"}</strong></div><div><span>Decision threshold</span><strong>{(aiDetection.decision_threshold * 100).toFixed(0)}% model score</strong></div><div><span>Inference duration</span><strong>{aiDetection.inference_duration_ms === null ? "Not reported" : `${(aiDetection.inference_duration_ms / 1000).toFixed(1)} s`}</strong></div></div>
+                  <p className="ai-score-note">Scores represent the model’s output and are not calibrated probabilities that establish an image’s origin. Scores within ±{(aiDetection.inconclusive_margin * 100).toFixed(0)} points of the decision threshold are shown as inconclusive.</p>
+                </> : <div className="analysis-failed" role="status"><span>!</span><div><strong>{aiDetection.status === "unavailable" ? "The local AI detector is not ready." : "The last model analysis did not complete."}</strong><p>{aiDetection.error || "The detector reported no additional detail."}</p><small>The original remains unchanged. Install and cache the optional local model weights, then retry.</small></div></div>}
+                <div className="ai-limitations"><strong>Model limitations</strong><p>AI detectors can produce false positives and false negatives. New generators, image editing, compression, and distribution shifts can affect results. This score is evidence for review, not a verification of authenticity.</p></div>
               </div>}
             </section>
 

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator, Optional
 
-from app.schemas.investigation import AnalysisResponse, ImageMetadata, InvestigationResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ImageMetadata, InvestigationResponse
 
 
 class InvestigationRepository:
@@ -28,6 +28,18 @@ class InvestigationRepository:
                     file_size INTEGER NOT NULL,
                     created_at TEXT NOT NULL,
                     status TEXT NOT NULL
+                )
+                """
+            )
+            connection.execute(
+                """
+                CREATE TABLE IF NOT EXISTS investigation_ai_detections (
+                    investigation_id TEXT PRIMARY KEY,
+                    analysis_type TEXT NOT NULL,
+                    analyzed_at TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE
                 )
                 """
             )
@@ -161,3 +173,26 @@ class InvestigationRepository:
         if row is None:
             return None
         return AnalysisResponse.model_validate_json(row["report_json"])
+
+    def save_ai_detection(self, report: AIDetectionResponse) -> None:
+        result_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
+        with self._connect() as connection:
+            connection.execute(
+                """INSERT INTO investigation_ai_detections
+                (investigation_id, analysis_type, analyzed_at, status, result_json)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(investigation_id) DO UPDATE SET
+                    analysis_type = excluded.analysis_type,
+                    analyzed_at = excluded.analyzed_at,
+                    status = excluded.status,
+                    result_json = excluded.result_json""",
+                (report.investigation_id, report.analysis_type, report.analyzed_at.isoformat(), report.status, result_json),
+            )
+
+    def get_ai_detection(self, investigation_id: str) -> Optional[AIDetectionResponse]:
+        with self._connect() as connection:
+            row = connection.execute(
+                "SELECT result_json FROM investigation_ai_detections WHERE investigation_id = ?",
+                (investigation_id,),
+            ).fetchone()
+        return AIDetectionResponse.model_validate_json(row["result_json"]) if row else None

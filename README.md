@@ -1,6 +1,6 @@
 # Traceveil
 
-Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, and a local basic metadata and file-integrity report for JPEG, PNG, and WebP images up to 10 MB. AI-based detection and advanced forensic analysis are not implemented.
+Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, local basic metadata and file-integrity analysis, and optional local AI-generated image detection for JPEG, PNG, and WebP images up to 10 MB. Manipulation detection, localization, and steganalysis are not implemented.
 
 ## Project structure
 
@@ -9,7 +9,7 @@ Traceveil/
 ├── frontend/                 # Next.js, React, TypeScript, Tailwind
 ├── backend/                  # FastAPI application and tests
 │   ├── app/api/               # Health and investigation endpoints
-│   ├── app/services/          # Upload validation and SQLite repository
+│   ├── app/services/          # Analysis, model adapter, and SQLite repository
 │   ├── data/                  # Local SQLite database (generated, ignored)
 │   └── storage/               # Original uploaded images (generated, ignored)
 ├── docs/                     # Architecture notes
@@ -22,6 +22,7 @@ Traceveil/
 
 - Node.js and npm
 - Python 3.9 or newer
+- Python 3.10 or newer to install the optional AI detection runtime
 - Docker with the Docker Compose plugin (for PostgreSQL)
 
 ## Configure local environment
@@ -94,6 +95,33 @@ The report contains a SHA-256 hash of the exact original file bytes, initial fil
 
 GPS coordinates, when available, are stored in the local report and are hidden behind an explicit disclosure in the workspace because they can expose sensitive location information. Images and metadata are not sent to external services. The analysis does not change or recompress the original file.
 
+### AI-generated image detection
+
+Traceveil uses [Abacus.AI's Smaug AI Image Detector](https://huggingface.co/abacusai/Smaug-AI-Image-Detector), pinned to revision `c7c95951e04a87b884a4ad479401b1128c3903bd`. Its model card identifies the Apache 2.0 license, an EmbeddingGemma-2 image encoder with a binary AI-vs-photographic classifier, local CPU/Apple Silicon/CUDA inference, and a model score in `[0,1]`. The published model weights are about 878 MB, with tokenizer and configuration files in addition. The model card reports evaluation on OpenFake Reddit, OpenFake Core, and CommunityForensics, including an average AUC of 0.9816 over its selected 26,070-image test set; these are model-author results and have not been independently reproduced for Traceveil. The card warns that new or evasive generators can bypass detection and partially AI-edited real images may score as photographic. See the [model card](https://huggingface.co/abacusai/Smaug-AI-Image-Detector) and [license](https://huggingface.co/abacusai/Smaug-AI-Image-Detector/blob/main/LICENSE).
+
+The base backend remains usable without model dependencies. For local inference, create a Python 3.10+ environment and install the optional runtime (the core project still supports Python 3.9):
+
+```sh
+python3.11 -m venv .venv-ai
+source .venv-ai/bin/activate
+python -m pip install -r backend/requirements.txt -r backend/requirements-ai.txt
+cd backend
+python scripts/download_ai_detector.py
+uvicorn app.main:app --reload --port 8000
+```
+
+The download command fetches the pinned model into ignored `backend/model_cache/`. The API does not download weights at startup and loads the model lazily on the first detection request. Configure `AI_DETECTION_MODEL_ID`, `AI_DETECTION_MODEL_REVISION`, `AI_DETECTION_MODEL_PATH` (optional local repository path), `AI_DETECTION_CACHE_DIR`, and `AI_DETECTION_DEVICE` (`auto`, `cpu`, `mps`, or `cuda`) in `backend/.env` if needed. Images stay in local backend storage and are not sent to external inference services. CPU inference is supported but can be slow and memory-intensive; the model has about 0.4 billion parameters.
+
+From an investigation workspace, **Run AI Image Detection** calls `POST /api/investigations/{id}/ai-detection`; the latest saved result is at `GET /api/investigations/{id}/ai-detection` (404 before a run). Results store the model/revision, model scores, prediction, threshold, timestamp, duration, and status in `investigation_ai_detections`. Reruns replace the latest result and always use the unchanged original. Smaug averages its three crop logits and applies sigmoid, per its model card. Its author-recommended threshold is 0.5; Traceveil uses a configurable ±0.05 tie band to display `inconclusive`. The scores are model outputs and not calibrated probabilities that establish image origin. The detector can produce false positives and false negatives; its prediction is not an authenticity verdict.
+
+To evaluate on a separately obtained, properly licensed dataset, arrange images under `dataset/real/` and `dataset/ai-generated/`, then run from `backend/` with model weights cached:
+
+```sh
+python scripts/evaluate_ai_detector.py /path/to/dataset --threshold 0.5
+```
+
+The script reports a confusion matrix, accuracy, precision, recall, and F1. No dataset is bundled, and Traceveil publishes no local evaluation scores until this workflow has been run on a suitable held-out dataset. Results from small or nonrepresentative samples do not establish general reliability.
+
 Start PostgreSQL after configuring `.env`:
 
 ```sh
@@ -112,6 +140,6 @@ The service uses a persistent named volume. Stop it with `docker compose down` (
 | `backend/` | `uvicorn app.main:app --reload --port 8000` | FastAPI development server |
 | `backend/` | `pytest` | Backend tests |
 
-Investigation and analysis records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis is limited to metadata, basic decoded image structure, file signatures, and file hashing. AI-image detection, manipulation detection, suspicious-region localization, steganalysis, confidence scores, and automated authenticity conclusions are intentionally not implemented.
+Investigation, metadata, and latest AI detection records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis includes metadata, basic decoded image structure, file signatures, file hashing, and a model-based AI-vs-photographic prediction. Manipulation detection, suspicious-region localization, steganalysis, and automated authenticity conclusions are intentionally not implemented.
 
 See [docs/architecture.md](docs/architecture.md) and [backend/README.md](backend/README.md) for additional context.

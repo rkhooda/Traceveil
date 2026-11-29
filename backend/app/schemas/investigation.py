@@ -104,3 +104,20 @@ class AnalysisResponse(BaseModel):
     metadata: Optional[ExtractedMetadata] = None
     observations: list[ForensicObservation] = Field(default_factory=list)
     error: Optional[str] = None
+
+
+class AIDetectionResponse(BaseModel):
+    investigation_id: str
+    analysis_type: str
+    model_id: str
+    model_revision: Optional[str] = None
+    predicted_class: Optional[Literal["ai_generated", "photographic", "inconclusive"]] = None
+    ai_generated_score: Optional[float] = None
+    photographic_score: Optional[float] = None
+    score_kind: str = "model score; not a calibrated probability of origin"
+    decision_threshold: float = 0.5
+    inconclusive_margin: float = 0.05
+    analyzed_at: datetime
+    inference_duration_ms: Optional[float] = None
+    status: Literal["completed", "unavailable", "failed"]
+    error: Optional[str] = None
