@@ -1,0 +1,49 @@
+# Node / Next.js
+node_modules/
+.next/
+out/
+build/
+dist/
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+.turbo/
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+env/
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+frontend/.env*
+!frontend/.env.example
+backend/.env*
+!backend/.env.example
+
+# User uploads and model artifacts
+uploads/
+uploaded_images/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+models/
+model_cache/
+
+# OS / editor
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
