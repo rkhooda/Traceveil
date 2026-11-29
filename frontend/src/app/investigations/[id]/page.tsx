@@ -5,11 +5,10 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection, LocalizationReport, detectForgeryLocalization, getForgeryLocalization, forgeryHeatmapUrl } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection, LocalizationReport, detectForgeryLocalization, getForgeryLocalization, forgeryHeatmapUrl, SteganalysisReport, runSteganalysis as requestSteganalysis, getSteganalysis } from "@/lib/api";
 
 const plannedCapabilities = [
-  { number: "01", title: "Suspicious region localization", detail: "Region-level forensic review", icon: "⌗" },
-  { number: "02", title: "Hidden data & steganalysis", detail: "Embedded signal inspection", icon: "◇" },
+  { number: "01", title: "Unified investigation reporting", detail: "Cross-module evidence summary", icon: "▤" },
 ];
 
 function InvestigationWorkspacePageContent({ id }: { id: string }) {
@@ -35,6 +34,10 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [localizationError, setLocalizationError] = useState("");
   const [localizationView, setLocalizationView] = useState<"overlay" | "side-by-side" | "heatmap">("overlay");
   const [heatmapOpacity, setHeatmapOpacity] = useState(65);
+  const [steganalysis, setSteganalysis] = useState<SteganalysisReport | null>(null);
+  const [steganalysisLoading, setSteganalysisLoading] = useState(false);
+  const [steganalysisLookupLoading, setSteganalysisLookupLoading] = useState(true);
+  const [steganalysisError, setSteganalysisError] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -61,6 +64,9 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
     getForgeryLocalization(id).then((report) => { if (active) setLocalization(report); })
       .catch((e: unknown) => { if (active) setLocalizationError(e instanceof Error ? e.message : "Saved localization could not be loaded."); })
       .finally(() => { if (active) setLocalizationLookupLoading(false); });
+    getSteganalysis(id).then((report) => { if (active) setSteganalysis(report); })
+      .catch((e: unknown) => { if (active) setSteganalysisError(e instanceof Error ? e.message : "Saved steganalysis report could not be loaded."); })
+      .finally(() => { if (active) setSteganalysisLookupLoading(false); });
     return () => { active = false; };
   }, [id]);
 
@@ -122,6 +128,16 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
       setLocalizationError(e instanceof Error ? e.message : "Forgery localization failed. Please retry.");
       try { setLocalization(await getForgeryLocalization(id)); } catch { /* Preserve visible request error. */ }
     } finally { setLocalizationLoading(false); }
+  }
+
+  async function runSteganalysis() {
+    if (steganalysisLoading) return;
+    setSteganalysisLoading(true); setSteganalysisError("");
+    try { setSteganalysis(await requestSteganalysis(id)); }
+    catch (e) {
+      setSteganalysisError(e instanceof Error ? e.message : "Steganalysis failed. Please retry.");
+      try { setSteganalysis(await getSteganalysis(id)); } catch { /* Keep request error visible. */ }
+    } finally { setSteganalysisLoading(false); }
   }
 
   async function copyHash() {
@@ -232,6 +248,24 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
                 {localization.detected_regions.map((region, index) => <div className="signature-cell" key={`${region.x}-${region.y}-${index}`}><strong>Region {index + 1} · {region.signal_type}</strong><small>x {region.x}, y {region.y} · {region.width} × {region.height}px · relative intensity {(region.relative_intensity * 100).toFixed(0)}%</small></div>)}
                 <div className="ai-limitations"><strong>Findings</strong><ul>{localization.findings.map((finding) => <li key={finding}>{finding}</li>)}</ul></div>
                 <div className="ai-limitations"><strong>Limitations &amp; edge-artifact warnings</strong><ul>{localization.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></div>
+              </div>}
+            </section>
+
+            <section className="analysis-section" aria-labelledby="steganalysis-title">
+              <div className="analysis-heading"><div><span className="eyebrow">STRUCTURAL &amp; STATISTICAL REVIEW</span><h2 id="steganalysis-title">Steganalysis &amp; hidden data investigation</h2><p>Checks container boundaries and statistical indicators in decoded spatial LSBs. It does not decode or claim to find hidden messages.</p></div><button className="primary-action analysis-action" type="button" disabled={steganalysisLoading || steganalysisLookupLoading} onClick={() => void runSteganalysis()}><span>{steganalysisLoading ? <span className="button-spinner" /> : "◇"}</span>{steganalysisLoading ? "Inspecting image…" : steganalysis ? "Run steganalysis again" : "Run Steganalysis"}</button></div>
+              {steganalysisLookupLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Checking for a saved steganalysis report…</div>}
+              {steganalysisError && <div className="analysis-error" role="alert"><strong>Steganalysis request failed.</strong> {steganalysisError}</div>}
+              {!steganalysisLookupLoading && !steganalysis && !steganalysisError && <div className="analysis-empty"><span className="empty-analysis-icon">◇</span><div><strong>Steganalysis has not been run</strong><p>Inspect the original file structure and lossless spatial bit statistics locally.</p></div></div>}
+              {steganalysisLoading && <div className="analysis-progress" role="status"><span className="button-spinner" />Reading container boundaries and calculating statistical indicators from the unchanged original…</div>}
+              {steganalysis && <div className="ai-detection-report">
+                <div className="report-status-line"><span className={steganalysis.assessment === "elevated_stego_indicators" ? "detection-unavailable-status" : "completed-status"}><i />{steganalysis.assessment.replaceAll("_", " ")}</span><span>{formatDate(steganalysis.analysis_timestamp)} · {steganalysis.duration_ms.toFixed(1)} ms</span><code>{steganalysis.method_version}</code></div>
+                <div className={`ai-prediction-card ${steganalysis.assessment}`}><div><span className="eyebrow">STATISTICAL INDICATOR</span><h3>{steganalysis.assessment === "elevated_stego_indicators" ? "Elevated indicators for review" : steganalysis.assessment === "inconclusive" ? "Inconclusive" : "No strong indicators observed"}</h3><p>{steganalysis.score_kind} · {(steganalysis.composite_indicator_score * 100).toFixed(1)} / 100 indicator points</p></div></div>
+                {Boolean(steganalysis.format_context.lossy_compression) && <div className="analysis-error" role="note"><strong>Lossy format caveat.</strong> Spatial LSB statistics are limited by JPEG/lossy WebP compression and were excluded from the assessment score. Structural checks remain available.</div>}
+                <div className="ai-model-details"><div><span>File structure &amp; trailing data</span><strong>End marker: {String(steganalysis.structural_metrics.eof_marker || "container boundary")}</strong><strong>Marker found: {String(steganalysis.structural_metrics.eof_marker_found)}</strong><strong>Trailing bytes: {String(steganalysis.structural_metrics.trailing_bytes ?? 0)}</strong><strong>Trailing entropy: {String(steganalysis.structural_metrics.trailing_entropy_bits_per_byte ?? "not present")}</strong><strong>Structural flags: {Array.isArray(steganalysis.structural_metrics.structural_flags) && steganalysis.structural_metrics.structural_flags.length ? (steganalysis.structural_metrics.structural_flags as string[]).join(", ") : "None reported"}</strong><strong>Unknown chunks: {Array.isArray(steganalysis.structural_metrics.unknown_chunks) && steganalysis.structural_metrics.unknown_chunks.length ? (steganalysis.structural_metrics.unknown_chunks as string[]).join(", ") : "None reported"}</strong></div>
+                  <div><span>LSB statistical indicators</span><strong>Pair-of-values χ²: {String(steganalysis.lsb_statistics.pair_of_values_chi_square)}</strong><strong>PoV p-value: {String(steganalysis.lsb_statistics.pair_of_values_p_value)}</strong><strong>LSB entropy: {String(steganalysis.lsb_statistics.lsb_plane_shannon_entropy_bits)} bits</strong><strong>LSB one ratio: {String(steganalysis.lsb_statistics.lsb_one_ratio)}</strong><strong>LSB spatial transitions: {String(steganalysis.lsb_statistics.lsb_spatial_transition_rate)}</strong><strong>LSB neighbor correlation: {String(steganalysis.lsb_statistics.lsb_neighbor_correlation)}</strong><strong>Upper-plane transitions: {String(steganalysis.lsb_statistics.upper_bit_plane_transition_rate)}</strong><strong>Upper-plane neighbor correlation: {String(steganalysis.lsb_statistics.upper_bit_neighbor_correlation)}</strong></div>
+                </div>
+                <div className="ai-limitations"><strong>Measured findings</strong><ul>{steganalysis.findings.map((finding) => <li key={finding}>{finding}</li>)}</ul></div>
+                <div className="ai-limitations"><strong>Forensic limitations</strong><ul>{steganalysis.limitations.map((limitation) => <li key={limitation}>{limitation}</li>)}</ul></div>
               </div>}
             </section>
 

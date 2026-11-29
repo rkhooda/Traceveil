@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse, SteganalysisResponse
 from app.services.investigations import InvestigationRepository
 from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
 from app.services.ai_detection import (
@@ -24,6 +24,7 @@ from app.services.ai_detection import (
 )
 from app.services.manipulation_detection import ManipulationAnalysisError, analyze_manipulation
 from app.services.forgery_localization import ForgeryLocalizationError, localize_forgery
+from app.services.steganalysis import SteganalysisError, analyze_steganography
 
 router = APIRouter()
 _ai_detectors: dict[tuple[str, str, str, str, str, str], SmaugDetector] = {}
@@ -380,3 +381,25 @@ def get_forgery_localization_heatmap(investigation_id: str, settings: Settings =
     root=localization_artifact_dir(settings).resolve(); target=(root/filename).resolve()
     if not target.is_relative_to(root) or not target.is_file(): raise HTTPException(status_code=404, detail="Heatmap is unavailable.")
     return FileResponse(target,media_type="image/png")
+
+
+@router.post("/investigations/{investigation_id}/steganalysis", response_model=SteganalysisResponse, tags=["steganalysis"])
+async def run_steganalysis(investigation_id: str, settings: Settings = Depends(get_settings)) -> SteganalysisResponse:
+    data=repository(settings); record=data.get(investigation_id)
+    if record is None: raise HTTPException(status_code=404,detail="Investigation not found.")
+    image_path=stored_image_path(settings,investigation_id,record["storage_filename"])
+    try:
+        report=await asyncio.to_thread(analyze_steganography,investigation_id=investigation_id,path=image_path)
+    except SteganalysisError as error:
+        raise HTTPException(status_code=422,detail=str(error)) from error
+    data.save_steganalysis(report)
+    return report
+
+
+@router.get("/investigations/{investigation_id}/steganalysis", response_model=SteganalysisResponse, tags=["steganalysis"])
+def get_steganalysis(investigation_id: str, settings: Settings = Depends(get_settings)) -> SteganalysisResponse:
+    data=repository(settings)
+    if data.get(investigation_id) is None: raise HTTPException(status_code=404,detail="Investigation not found.")
+    report=data.get_steganalysis(investigation_id)
+    if report is None: raise HTTPException(status_code=404,detail="Steganalysis has not been run.")
+    return report

@@ -114,6 +114,15 @@ export type LocalizationReport = {
   findings: string[]; limitations: string[]; analysis_timestamp: string; duration_ms: number; status: "completed" | "failed"; error: string | null;
 };
 
+export type SteganalysisReport = {
+  investigation_id: string; analysis_type: string;
+  assessment: "no_strong_stego_indicators" | "elevated_stego_indicators" | "inconclusive";
+  composite_indicator_score: number; score_kind: string;
+  structural_metrics: Record<string, unknown>; lsb_statistics: Record<string, unknown>; format_context: Record<string, unknown>;
+  findings: string[]; limitations: string[]; method_version: string; analysis_timestamp: string; duration_ms: number;
+  status: "completed" | "failed"; error: string | null;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -206,6 +215,19 @@ export async function getForgeryLocalization(id: string): Promise<LocalizationRe
 
 export function forgeryHeatmapUrl(id: string): string {
   return `${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/forgery-localization/heatmap`;
+}
+
+export async function runSteganalysis(id: string): Promise<SteganalysisReport> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/steganalysis`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as SteganalysisReport;
+}
+
+export async function getSteganalysis(id: string): Promise<SteganalysisReport | null> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/steganalysis`, { cache: "no-store" });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as SteganalysisReport;
 }
 
 export function investigationImageUrl(id: string): string {

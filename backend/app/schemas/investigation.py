@@ -169,3 +169,21 @@ class ForgeryLocalizationResponse(BaseModel):
     duration_ms: float
     status: Literal["completed", "failed"]
     error: Optional[str] = None
+
+
+class SteganalysisResponse(BaseModel):
+    investigation_id: str
+    analysis_type: str
+    assessment: Literal["no_strong_stego_indicators", "elevated_stego_indicators", "inconclusive"]
+    composite_indicator_score: float = Field(ge=0, le=1)
+    score_kind: str = "statistical indicator score; not a probability or payload verdict"
+    structural_metrics: dict
+    lsb_statistics: dict
+    format_context: dict
+    findings: list[str]
+    limitations: list[str]
+    method_version: str
+    analysis_timestamp: datetime
+    duration_ms: float
+    status: Literal["completed", "failed"]
+    error: Optional[str] = None
