@@ -1,4 +1,6 @@
 import asyncio
+import hashlib
+import json
 import os
 import tempfile
 import unicodedata
@@ -9,11 +11,11 @@ from typing import Optional
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image, UnidentifiedImageError
 
 from app.core.config import Settings, get_settings
-from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, InvestigationListResponse, InvestigationResponse, ManipulationDetectionResponse, SteganalysisResponse
+from app.schemas.investigation import AIDetectionResponse, AnalysisResponse, ForgeryLocalizationResponse, FullInvestigationResponse, InvestigationListResponse, InvestigationResponse, InvestigationSummaryResponse, ManipulationDetectionResponse, SteganalysisResponse
 from app.services.investigations import InvestigationRepository
 from app.services.metadata_analysis import ANALYSIS_TYPE, ImageAnalysisError, analyze_image
 from app.services.ai_detection import (
@@ -25,6 +27,7 @@ from app.services.ai_detection import (
 from app.services.manipulation_detection import ManipulationAnalysisError, analyze_manipulation
 from app.services.forgery_localization import ForgeryLocalizationError, localize_forgery
 from app.services.steganalysis import SteganalysisError, analyze_steganography
+from app.services.investigation_summary import run_full_investigation, synthesize_summary
 
 router = APIRouter()
 _ai_detectors: dict[tuple[str, str, str, str, str, str], SmaugDetector] = {}
@@ -45,6 +48,10 @@ def health_check() -> dict[str, str]:
 
 def repository(settings: Settings) -> InvestigationRepository:
     return InvestigationRepository(settings.database_path)
+
+
+def save_module_status(data: InvestigationRepository, investigation_id: str, module_name: str, status: str, message: Optional[str] = None) -> None:
+    data.save_module_execution_statuses(investigation_id,{module_name:{"status":status,"message":message}})
 
 
 def ai_detector(settings: Settings) -> SmaugDetector:
@@ -233,8 +240,10 @@ async def analyze_investigation(
             error=str(error),
         )
         data.save_analysis(failed_report)
+        save_module_status(data,investigation_id,"basic_forensics","failed",str(error))
         raise HTTPException(status_code=422, detail=str(error)) from error
     data.save_analysis(report)
+    save_module_status(data,investigation_id,"basic_forensics",report.status)
     return report
 
 
@@ -283,6 +292,7 @@ async def run_ai_detection(
             status="unavailable",
             error=str(error),
         ))
+        save_module_status(data,investigation_id,"ai_detection","unavailable",str(error))
         raise HTTPException(status_code=503, detail=str(error)) from error
     except DetectionInferenceError as error:
         data.save_ai_detection(AIDetectionResponse(
@@ -294,9 +304,11 @@ async def run_ai_detection(
             status="failed",
             error=str(error),
         ))
+        save_module_status(data,investigation_id,"ai_detection","failed",str(error))
         code = 422 if "unsupported format" in str(error).lower() or "could not be decoded" in str(error).lower() else 500
         raise HTTPException(status_code=code, detail=str(error)) from error
     data.save_ai_detection(report)
+    save_module_status(data,investigation_id,"ai_detection","completed")
     return report
 
 
@@ -328,8 +340,10 @@ async def run_manipulation_detection(investigation_id: str, settings: Settings =
     try:
         report = await asyncio.to_thread(analyze_manipulation, investigation_id=investigation_id, path=image_path)
     except ManipulationAnalysisError as error:
+        save_module_status(data,investigation_id,"manipulation_detection","failed",str(error))
         raise HTTPException(status_code=422, detail=str(error)) from error
     data.save_manipulation_detection(report)
+    save_module_status(data,investigation_id,"manipulation_detection","completed")
     return report
 
 
@@ -356,8 +370,10 @@ async def run_forgery_localization(investigation_id: str, settings: Settings = D
     try:
         report = await asyncio.to_thread(localize_forgery, investigation_id=investigation_id, path=image_path, artifact_dir=localization_artifact_dir(settings))
     except ForgeryLocalizationError as error:
+        save_module_status(data,investigation_id,"forgery_localization","failed",str(error))
         raise HTTPException(status_code=422, detail=str(error)) from error
     data.save_forgery_localization(report)
+    save_module_status(data,investigation_id,"forgery_localization","completed")
     return report
 
 
@@ -391,8 +407,10 @@ async def run_steganalysis(investigation_id: str, settings: Settings = Depends(g
     try:
         report=await asyncio.to_thread(analyze_steganography,investigation_id=investigation_id,path=image_path)
     except SteganalysisError as error:
+        save_module_status(data,investigation_id,"steganalysis","failed",str(error))
         raise HTTPException(status_code=422,detail=str(error)) from error
     data.save_steganalysis(report)
+    save_module_status(data,investigation_id,"steganalysis","completed")
     return report
 
 
@@ -403,3 +421,36 @@ def get_steganalysis(investigation_id: str, settings: Settings = Depends(get_set
     report=data.get_steganalysis(investigation_id)
     if report is None: raise HTTPException(status_code=404,detail="Steganalysis has not been run.")
     return report
+
+
+@router.post("/investigations/{investigation_id}/analyze-all", response_model=FullInvestigationResponse, tags=["investigation-report"])
+async def analyze_all(investigation_id: str, settings: Settings = Depends(get_settings)) -> FullInvestigationResponse:
+    data=repository(settings); record=data.get(investigation_id)
+    if record is None: raise HTTPException(status_code=404,detail="Investigation not found.")
+    image_path=stored_image_path(settings,investigation_id,record["storage_filename"])
+    return await asyncio.to_thread(run_full_investigation,investigation_id=investigation_id,path=image_path,record=record,
+        settings=settings,repository=data,detector=ai_detector(settings))
+
+
+@router.get("/investigations/{investigation_id}/summary", response_model=InvestigationSummaryResponse, tags=["investigation-report"])
+def get_investigation_summary(investigation_id: str, settings: Settings = Depends(get_settings)) -> InvestigationSummaryResponse:
+    data=repository(settings)
+    if data.get(investigation_id) is None: raise HTTPException(status_code=404,detail="Investigation not found.")
+    return synthesize_summary(investigation_id,data.get_response(investigation_id),data.report_for_export(investigation_id),data.get_module_execution_statuses(investigation_id))
+
+
+@router.get("/investigations/{investigation_id}/report/export", tags=["investigation-report"])
+def export_investigation_report(investigation_id: str, settings: Settings = Depends(get_settings)) -> Response:
+    data=repository(settings)
+    if data.get(investigation_id) is None: raise HTTPException(status_code=404,detail="Investigation not found.")
+    report_payload={
+        "report_version":"1.0",
+        "investigation":data.get_response(investigation_id).model_dump(mode="json"),
+        "summary":synthesize_summary(investigation_id,data.get_response(investigation_id),data.report_for_export(investigation_id),data.get_module_execution_statuses(investigation_id)).model_dump(mode="json"),
+        "analyses":{name:(value.model_dump(mode="json") if value is not None else None) for name,value in data.report_for_export(investigation_id).items()},
+        "disclaimer":"This report contains forensic indicators and model outputs, not a verdict. Results can be inconclusive or incomplete and require human interpretation.",
+    }
+    canonical=json.dumps(report_payload,sort_keys=True,separators=(",",":"),ensure_ascii=False).encode("utf-8")
+    export={**report_payload,"integrity":{"algorithm":"SHA-256","sha256":hashlib.sha256(canonical).hexdigest(),"hashes":"canonical report JSON excluding the integrity object"}}
+    content=json.dumps(export,ensure_ascii=False,indent=2).encode("utf-8")
+    return Response(content=content,media_type="application/json",headers={"Content-Disposition":f'attachment; filename="traceveil-report-{investigation_id}.json"'})

@@ -51,3 +51,9 @@ model_cache/
 .DS_Store
 .vscode/*
 !.vscode/extensions.json
+
+# Traceveil local persistence and derived artifacts
+backend/derived/
+*.sqlite
+*.sqlite3
+*.db

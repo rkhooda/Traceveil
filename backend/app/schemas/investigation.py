@@ -187,3 +187,33 @@ class SteganalysisResponse(BaseModel):
     duration_ms: float
     status: Literal["completed", "failed"]
     error: Optional[str] = None
+
+
+class SummaryFinding(BaseModel):
+    source_module: str
+    title: str
+    detail: str
+
+
+class InvestigationSummaryResponse(BaseModel):
+    investigation_id: str
+    generated_at: datetime
+    module_statuses: dict[str, Literal["completed", "pending", "unavailable", "failed"]]
+    completed_modules: list[str]
+    pending_modules: list[str]
+    unavailable_modules: list[str]
+    failed_modules: list[str]
+    overall_risk_profile: Literal["no_elevated_indicators_observed", "localized_or_statistical_anomalies_detected", "multiple_elevated_indicators", "incomplete_or_inconclusive"]
+    key_findings: list[SummaryFinding]
+    cross_module_notes: list[str]
+    limitations_summary: list[str]
+
+
+class ModuleExecutionStatus(BaseModel):
+    status: Literal["completed", "unavailable", "failed"]
+    message: Optional[str] = None
+
+
+class FullInvestigationResponse(BaseModel):
+    summary: InvestigationSummaryResponse
+    module_execution_statuses: dict[str, ModuleExecutionStatus]

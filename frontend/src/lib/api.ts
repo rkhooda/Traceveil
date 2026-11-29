@@ -123,6 +123,19 @@ export type SteganalysisReport = {
   status: "completed" | "failed"; error: string | null;
 };
 
+export type InvestigationSummary = {
+  investigation_id: string; generated_at: string;
+  module_statuses: Record<string, "completed" | "pending" | "unavailable" | "failed">;
+  completed_modules: string[]; pending_modules: string[]; unavailable_modules: string[]; failed_modules: string[];
+  overall_risk_profile: string;
+  key_findings: { source_module: string; title: string; detail: string }[];
+  cross_module_notes: string[]; limitations_summary: string[];
+};
+export type FullInvestigationResult = {
+  summary: InvestigationSummary;
+  module_execution_statuses: Record<string, { status: "completed" | "unavailable" | "failed"; message: string | null }>;
+};
+
 type InvestigationList = { investigations: Investigation[] };
 
 const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/+$/, "");
@@ -228,6 +241,25 @@ export async function getSteganalysis(id: string): Promise<SteganalysisReport | 
   if (response.status === 404) return null;
   if (!response.ok) throw new Error(await parseError(response));
   return (await response.json()) as SteganalysisReport;
+}
+
+export async function analyzeAll(id: string): Promise<FullInvestigationResult> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/analyze-all`, { method: "POST" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as FullInvestigationResult;
+}
+
+export async function getInvestigationSummary(id: string): Promise<InvestigationSummary> {
+  const response = await fetch(`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/summary`, { cache: "no-store" });
+  if (!response.ok) throw new Error(await parseError(response));
+  return (await response.json()) as InvestigationSummary;
+}
+
+export function downloadInvestigationReport(id: string): void {
+  const link=document.createElement("a");
+  link.href=`${API_BASE_URL}/api/investigations/${encodeURIComponent(id)}/report/export`;
+  link.download=`traceveil-report-${id}.json`;
+  document.body.appendChild(link); link.click(); link.remove();
 }
 
 export function investigationImageUrl(id: string): string {

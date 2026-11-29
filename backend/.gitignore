@@ -1,0 +1,13 @@
+.env
+.env.*
+!.env.example
+storage/
+data/
+derived/
+model_cache/
+__pycache__/
+.pytest_cache/
+*.py[cod]
+*.sqlite
+*.sqlite3
+*.db

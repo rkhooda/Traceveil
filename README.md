@@ -1,105 +1,67 @@
 # Traceveil
 
-Traceveil is a digital image forensics platform. The current phases provide image upload, an investigation workspace, local basic metadata and file-integrity analysis, and optional local AI-generated image detection for JPEG, PNG, and WebP images up to 10 MB. Classical image-level manipulation indicators are available; localization and steganalysis are not implemented.
+Traceveil is a local-first digital image forensics platform for investigating image authenticity, manipulation indicators, and hidden-data signals. It presents independent observations and their limitations instead of issuing a binary real/fake verdict. The project supports academic work aligned with **UN Sustainable Development Goal 16: Peace, Justice and Strong Institutions**, especially responsible assessment of digital evidence.
 
-## Project structure
+## Architecture
 
-```text
-Traceveil/
-├── frontend/                 # Next.js, React, TypeScript, Tailwind
-├── backend/                  # FastAPI application and tests
-│   ├── app/api/               # Health and investigation endpoints
-│   ├── app/services/          # Analysis, model adapter, and SQLite repository
-│   ├── data/                  # Local SQLite database (generated, ignored)
-│   └── storage/               # Original uploaded images (generated, ignored)
-├── docs/                     # Architecture notes
-├── .env.example              # Local configuration template
-├── docker-compose.yml        # Development PostgreSQL service
-└── README.md
+```mermaid
+flowchart LR
+  Browser[Next.js investigation workspace] -->|JSON and image API| API[FastAPI]
+  API --> Services[Five independent forensic services]
+  Services --> DB[(SQLite reports and metadata)]
+  Services --> Files[Preserved originals and derived heatmaps]
+  AI[Optional local Smaug weights] -. local inference .-> Services
 ```
 
-## Prerequisites
+The frontend uses Next.js, React, TypeScript, and Tailwind. FastAPI dispatches CPU analysis to worker threads. SQLite stores investigation metadata and one latest structured report per module; the exact uploaded original is stored separately under generated names. Phase 6 heatmaps are derived PNG files under `backend/derived/forgery-localization/`. No image is sent to an external inference service. PostgreSQL in Docker Compose is a development service and is not connected to the application repository layer.
 
-- Node.js and npm
-- Python 3.9 or newer
-- Python 3.10 or newer to install the optional AI detection runtime
-- Docker with the Docker Compose plugin (for PostgreSQL)
+## Forensic modules
 
-## Configure local environment
+| Module | Methods and output | Main limitations |
+| --- | --- | --- |
+| Basic forensics | SHA-256 of original bytes, signature/format checks, image properties, EXIF, PNG text, ICC/XMP metadata | Metadata can be edited or removed; hash equality identifies byte-identical files but does not prove origin. GPS values may be sensitive. |
+| AI-generated image detection | Optional pinned Abacus.AI Smaug model, local inference, three-view score with an inconclusive band | Optional weights are about 878 MB. Model outputs are not calibrated probabilities; generators and distribution shifts can cause false results. |
+| Manipulation detection | Q90 JPEG recompression residual statistics, median-filter residual variance consistency, repeated normalized block descriptors | Heuristic image-level indicators; recompression, resizing, retouching, and natural repeated texture affect scores. No pixel localization. |
+| Forgery localization | 32px grid of ELA residual means and high-pass noise variance; robust deviations, connected region summaries, transparent RGBA heatmap | Colors show residual anomalies, not proof of tampering. Edges, text, saturated regions, denoising, and recompression may highlight. Coarse grid; no copy-move geometric localization. |
+| Steganalysis | JPEG EOI, PNG IEND/CRC/chunk and WebP RIFF inspection; LSB bit balance, entropy, transitions/correlation, PoV chi-square and p-value | Spatial LSB metrics are limited for JPEG/lossy WebP. Natural content can look random-like; adaptive, encrypted, or low-rate payloads may evade checks. No payload is decoded. |
 
-Copy `.env.example` to `.env` and replace `POSTGRES_PASSWORD` with a local password. The root `.env` is ignored by Git. The frontend and backend also run independently using their defaults; set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` only when you need to point the UI at a different API URL.
+All scores are review indicators, not calibrated probabilities. “No strong indicators observed” is not a clean-image guarantee. Phase 8 combines the independent results but does not replace their methods or limitations.
 
-## Install dependencies
+## Local setup
 
-Frontend:
+Requirements: Python 3.9+ for the base backend, Node.js/npm for the frontend. Python 3.10+ is needed for the optional AI runtime.
 
-```sh
-cd frontend
-npm install
-```
+### Backend
 
-Backend (from the repository root):
+From the repository root:
 
 ```sh
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -r backend/requirements.txt
-```
-
-## Run locally
-
-Start the frontend in one terminal:
-
-```sh
-cd frontend
-npm run dev
-```
-
-Start the backend in another terminal:
-
-```sh
-source .venv/bin/activate
+cp backend/.env.example backend/.env
 cd backend
 uvicorn app.main:app --reload --port 8000
 ```
 
-The frontend is at `http://localhost:3000`; the API health endpoint is `http://localhost:8000/api/health`.
+Backend settings default to `storage/` and `data/investigations.sqlite3` relative to `backend/`. `backend/.env.example` documents `APP_ENV`, `API_CORS_ORIGINS`, `MAX_UPLOAD_SIZE_BYTES`, `STORAGE_DIR`, `DATABASE_PATH`, and optional AI model/cache/device settings. Generated databases, originals, derived heatmaps, model caches, and environment files are ignored by Git.
 
-Open **Start an investigation** in the dashboard to upload an image. The browser checks the extension, MIME type, and 10 MB default size limit and shows a local preview; the FastAPI backend repeats validation against the actual image content before storing it. Supported formats are JPEG, PNG, and WebP. Originals are saved unchanged under `backend/storage/` with generated filenames. The SQLite development database at `backend/data/investigations.sqlite3` stores each investigation's metadata and status. Both paths are ignored by Git. Configure `MAX_UPLOAD_SIZE_BYTES` for the backend and `NEXT_PUBLIC_MAX_UPLOAD_SIZE_BYTES` in `frontend/.env.local` together if you change the default.
+### Frontend
 
-The backend provides `POST /api/investigations` as a multipart form request with field `file`. A successful response has status `201 Created`, for example:
+In another terminal, from the repository root:
 
-```json
-{
-  "id": "a7f8b1c0d2e34f56a1b2c3d4e5f67890",
-  "status": "uploaded",
-  "created_at": "2026-11-29T12:00:00+00:00",
-  "image": {
-    "original_filename": "sample.png",
-    "mime_type": "image/png",
-    "image_format": "PNG",
-    "width": 1280,
-    "height": 720,
-    "file_size": 43812
-  }
-}
+```sh
+cd frontend
+npm install
+cp .env.example .env.local
+npm run dev
 ```
 
-Related endpoints: `GET /api/investigations` lists stored records, `GET /api/investigations/{id}` returns one record, and `GET /api/investigations/{id}/image` serves that record's original image for its workspace preview. Set `NEXT_PUBLIC_API_URL` in `frontend/.env.local` if the API is not at `http://localhost:8000`.
+The app runs at `http://localhost:3000` and the API at `http://localhost:8000`. `NEXT_PUBLIC_API_URL` configures the API origin; `NEXT_PUBLIC_MAX_UPLOAD_SIZE_BYTES` should match the backend upload limit.
 
-### Basic metadata analysis
+### Optional AI model
 
-From an investigation workspace, select **Run Basic Analysis**. `POST /api/investigations/{id}/analyze` inspects the stored original locally and saves the latest report; `GET /api/investigations/{id}/analysis` retrieves it (returns `404` before the first run). Reanalysis recalculates from the original and replaces that investigation's single latest report. The reports are stored in the `investigation_analyses` SQLite table; `CREATE TABLE IF NOT EXISTS` initializes it without replacing existing investigation records.
-
-The report contains a SHA-256 hash of the exact original file bytes, initial file signature and format comparisons, image dimensions/aspect ratio/color mode/channels/alpha/frame count/ICC-profile presence, and available EXIF, PNG text, comments, and selected XMP fields. Missing optional metadata is reported as absent, not as evidence of manipulation. A hash helps compare exact file contents; it does not prove authenticity. Metadata can be edited or removed during normal image workflows, so metadata checks cannot reliably determine whether an image is authentic or manipulated.
-
-GPS coordinates, when available, are stored in the local report and are hidden behind an explicit disclosure in the workspace because they can expose sensitive location information. Images and metadata are not sent to external services. The analysis does not change or recompress the original file.
-
-### AI-generated image detection
-
-Traceveil uses [Abacus.AI's Smaug AI Image Detector](https://huggingface.co/abacusai/Smaug-AI-Image-Detector), pinned to revision `c7c95951e04a87b884a4ad479401b1128c3903bd`. Its model card identifies the Apache 2.0 license, an EmbeddingGemma-2 image encoder with a binary AI-vs-photographic classifier, local CPU/Apple Silicon/CUDA inference, and a model score in `[0,1]`. The published model weights are about 878 MB, with tokenizer and configuration files in addition. The model card reports evaluation on OpenFake Reddit, OpenFake Core, and CommunityForensics, including an average AUC of 0.9816 over its selected 26,070-image test set; these are model-author results and have not been independently reproduced for Traceveil. The card warns that new or evasive generators can bypass detection and partially AI-edited real images may score as photographic. See the [model card](https://huggingface.co/abacusai/Smaug-AI-Image-Detector) and [license](https://huggingface.co/abacusai/Smaug-AI-Image-Detector/blob/main/LICENSE).
-
-The base backend remains usable without model dependencies. For local inference, create a Python 3.10+ environment and install the optional runtime (the core project still supports Python 3.9):
+The base application and full-investigation workflow work without model weights. To enable local Smaug inference, use a Python 3.10+ environment:
 
 ```sh
 python3.11 -m venv .venv-ai
@@ -110,73 +72,60 @@ python scripts/download_ai_detector.py
 uvicorn app.main:app --reload --port 8000
 ```
 
-The download command fetches the pinned model into ignored `backend/model_cache/`. The API does not download weights at startup and loads the model lazily on the first detection request. Configure `AI_DETECTION_MODEL_ID`, `AI_DETECTION_MODEL_REVISION`, `AI_DETECTION_MODEL_PATH` (optional local repository path), `AI_DETECTION_CACHE_DIR`, and `AI_DETECTION_DEVICE` (`auto`, `cpu`, `mps`, or `cuda`) in `backend/.env` if needed. Images stay in local backend storage and are not sent to external inference services. CPU inference is supported but can be slow and memory-intensive; the model has about 0.4 billion parameters.
+Weights are downloaded explicitly into the ignored model cache; API startup does not access the network. Configure `AI_DETECTION_MODEL_ID`, pinned `AI_DETECTION_MODEL_REVISION`, optional `AI_DETECTION_MODEL_PATH`, `AI_DETECTION_CACHE_DIR`, `AI_DETECTION_DEVICE` (`auto`, `cpu`, `mps`, `cuda`), and `AI_DETECTION_INCONCLUSIVE_MARGIN` in `backend/.env`. If weights are unavailable, AI detection is marked unavailable and other analysis modules continue.
 
-From an investigation workspace, **Run AI Image Detection** calls `POST /api/investigations/{id}/ai-detection`; the latest saved result is at `GET /api/investigations/{id}/ai-detection` (404 before a run). Results store the model/revision, model scores, prediction, threshold, timestamp, duration, and status in `investigation_ai_detections`. Reruns replace the latest result and always use the unchanged original. Smaug averages its three crop logits and applies sigmoid, per its model card. Its author-recommended threshold is 0.5; Traceveil uses a configurable ±0.05 tie band to display `inconclusive`. The scores are model outputs and not calibrated probabilities that establish image origin. The detector can produce false positives and false negatives; its prediction is not an authenticity verdict.
+## API reference
 
-To evaluate on a separately obtained, properly licensed dataset, arrange images under `dataset/real/` and `dataset/ai-generated/`, then run from `backend/` with model weights cached:
+All routes use the `/api` prefix. `{id}` is the investigation identifier. Analysis reports are latest-only and replaced on rerun.
 
-```sh
-python scripts/evaluate_ai_detector.py /path/to/dataset --threshold 0.5
-```
-
-The script reports a confusion matrix, accuracy, precision, recall, and F1. No dataset is bundled, and Traceveil publishes no local evaluation scores until this workflow has been run on a suitable held-out dataset. Results from small or nonrepresentative samples do not establish general reliability.
-
-### Image manipulation detection (Phase 5)
-
-Run **Run Manipulation Detection** in an investigation or call `POST /api/investigations/{id}/manipulation-detection`; retrieve its latest saved report with `GET` at the same path (404 before the first successful run). CPU analysis uses the unchanged original, saves one latest JSON report per investigation in `investigation_manipulation_detections`, and returns `assessment`, heuristic `composite_indicator_score`, component measurements, caveats, findings, limitations, method version, UTC timestamp, and elapsed time.
-
-The current deterministic pipeline uses: (1) absolute RGB residuals between the decoded image and an in-memory JPEG quality 90 re-save, summarized by mean, standard deviation, maximum, proportion of 32px blocks whose mean exceeds `max(global mean × 2, global mean + 3)`, and CV of block means; (2) grayscale minus 3×3 median-filter residuals, with 32px block variance CV and robust outlier ratio using `|v - median(v)| > max(3 × 1.4826 × MAD, 1e-6)`; (3) non-overlapping 16px patches represented by normalized 4×4 means quantized at 3 levels, counted as repeated when descriptor keys match and patch origins are at least 32px apart. The component indicator values normalize ELA regional disparity by 1.5, noise variance CV by 2, and repeated-pair ratio ×8, each capped at 1; the composite is their unweighted mean. Scores ≥0.45 are labeled elevated; lower values are low. These thresholds are transparent heuristics, not calibrated probabilities.
-
-Lossless PNG/WebP inputs still produce a controlled JPEG residual, but it describes response to that conversion rather than a history of JPEG encoding; reports say so. Prior JPEG quality, resizing, social-media recompression, denoising, sharpening, and natural repeated textures can affect all indicators. This is image-level evidence only: it cannot prove authenticity, identify a specific editor, or localize suspected pixels. No heatmap is generated.
-
-Evaluate against an independently assembled `authentic/` and `manipulated/` dataset (not included):
-
-```sh
-cd backend
-python scripts/evaluate_manipulation_detector.py /path/to/evaluation_dataset --threshold 0.45
-```
-
-The command reports thresholded accuracy, precision, recall, F1, confusion matrix, and image-format counts. Dataset quality and representativeness determine the usefulness of those metrics.
-
-Start PostgreSQL after configuring `.env`:
-
-```sh
-docker compose up -d postgres
-```
-
-The service uses a persistent named volume. Stop it with `docker compose down` (the data volume is retained). To remove the local database data as well, use `docker compose down -v`.
-
-## Development commands
-
-| Location | Command | Purpose |
+| Method | Endpoint | Purpose |
 | --- | --- | --- |
-| `frontend/` | `npm run dev` | Next.js development server |
-| `frontend/` | `npm run lint` | ESLint |
-| `frontend/` | `npm run build` | Production build |
-| `backend/` | `uvicorn app.main:app --reload --port 8000` | FastAPI development server |
-| `backend/` | `pytest` | Backend tests |
+| GET | `/api/health` | API health |
+| POST | `/api/investigations` | Upload a JPEG, PNG, or WebP (`multipart/form-data`, field `file`) |
+| GET | `/api/investigations` | List investigations |
+| GET | `/api/investigations/{id}` | Investigation metadata |
+| GET | `/api/investigations/{id}/image` | Preserved original image |
+| POST / GET | `/api/investigations/{id}/analyze` and `/analysis` | Run / retrieve Basic Forensics |
+| POST / GET | `/api/investigations/{id}/ai-detection` | Run / retrieve AI detection |
+| POST / GET | `/api/investigations/{id}/manipulation-detection` | Run / retrieve manipulation indicators |
+| POST / GET | `/api/investigations/{id}/forgery-localization` | Run / retrieve localization metrics |
+| GET | `/api/investigations/{id}/forgery-localization/heatmap` | Serve derived heatmap PNG |
+| POST / GET | `/api/investigations/{id}/steganalysis` | Run / retrieve steganalysis |
+| POST | `/api/investigations/{id}/analyze-all` | Run the five modules and return their execution states plus summary |
+| GET | `/api/investigations/{id}/summary` | Assemble latest available module reports into a summary |
+| GET | `/api/investigations/{id}/report/export` | Download sanitized JSON report with SHA-256 integrity field |
 
-Investigation, metadata, and latest AI detection records use SQLite as a documented local-development persistence layer; PostgreSQL is configured in Docker Compose but is not yet connected to the application. Current analysis includes metadata, basic decoded image structure, file signatures, file hashing, and a model-based AI-vs-photographic prediction. Suspicious-region localization, steganalysis, and automated authenticity conclusions are intentionally not implemented.
+An analysis GET returns 404 when that module has not run. Summary GET reports pending, failed, or unavailable engines while using any persisted results. The export hash covers canonical JSON for the report payload excluding the integrity object itself.
 
-See [docs/architecture.md](docs/architecture.md) and [backend/README.md](backend/README.md) for additional context.
+## Unified investigation and export
 
-### Forgery localization and heatmaps (Phase 6)
+Use **Run Full Investigation** in a workspace or call `POST /api/investigations/{id}/analyze-all`. Each analyzer runs independently in a worker thread and saves its own result. Optional AI unavailability or an individual module failure does not stop remaining modules. `GET /summary` synthesizes completed, pending, unavailable, and failed modules; contextual cross-module notes; source-attributed findings; and limitations. The posture is never a verified-authentic or real/fake verdict. **Export JSON Report** downloads investigation metadata, module reports, summary, disclaimer, and integrity hash. **Print / Save PDF Report** uses the browser print dialog and print styles; it does not create a separate server-side PDF artifact.
 
-From an investigation, **Run Forgery Localization** calculates a deterministic spatial map from the unchanged original. `POST /api/investigations/{id}/forgery-localization` creates/replaces the latest localization report and derived PNG; `GET` on the same path retrieves metadata, and `GET /api/investigations/{id}/forgery-localization/heatmap` serves the PNG. Artifacts live under the ignored local derived-artifact directory beside storage; SQLite stores only the artifact filename and structured report.
+## Evaluation and verification
 
-The method divides the image into 32×32px cells. It computes the mean absolute RGB residual against an in-memory JPEG quality 90 conversion and the variance of grayscale minus a 3×3 median-filter residual. Each map is normalized as positive robust z deviation `(value - median) / (1.4826 × MAD)`, falling back to standard deviation when MAD is zero; the nonnegative deviations are capped at six and averaged into a normalized grid, then bilinearly enlarged for display. Regions are connected 4-neighbor components whose maximum signal is at least three robust deviations, with at least two cells. A concentrated-localization status additionally requires peak normalized score ≥0.25 and at least 1% of grid cells above the outlier threshold. The overlay uses transparent low-signal pixels and a green-to-yellow-to-red scale.
+No evaluation datasets are included. Use properly licensed, representative, held-out images.
 
-Colors show localized recompression and high-pass residual deviations. Highlighted areas can result from high-contrast edges, text, saturated highlights, natural texture, denoising, sharpening, resizing, or social-media recompression; they are not proof of tampering. A low or diffuse map is reported as no concentrated signal, not as evidence of authenticity. PNG/WebP ELA reflects response to a controlled JPEG conversion, not a history of JPEG recompression. The current method does not localize copy-move matches with geometric verification and does not establish the editing operation or authenticity. Localization does not implement steganalysis or unified reporting.
+```sh
+# Backend tests (offline; optional live model test skips without cached weights)
+cd backend
+python -m pytest
 
-### Steganalysis (Phase 7)
+# Manipulation indicator evaluation layout: authentic/ and manipulated/
+python scripts/evaluate_manipulation_detector.py /path/to/evaluation_dataset --threshold 0.45
 
-Run **Run Steganalysis** in an investigation or call `POST /api/investigations/{id}/steganalysis`; `GET` at the same path retrieves the latest saved report (404 before a successful run). The service is local and read-only, runs off the event loop, and updates one JSON report row in `investigation_steganalyses` on rerun. It does not extract or display hidden message contents.
+# AI detector evaluation layout: real/ and ai-generated/ (requires optional model weights)
+python scripts/evaluate_ai_detector.py /path/to/ai_dataset --threshold 0.5
 
-Structural checks inspect raw bytes for content after JPEG EOI, PNG IEND (after parsing each chunk length and CRC), and the declared WebP RIFF boundary. They report exact trailing byte count and Shannon entropy, malformed boundaries, unknown critical PNG chunks, CRC mismatches, and metadata chunks larger than 256 KiB. These are review flags: trailing data and uncommon chunks can have legitimate uses.
+# Frontend checks
+cd ../frontend
+npm run lint
+npm run build
+```
 
-For decoded RGB samples, spatial LSB analysis reports the fraction of one bits, binary Shannon entropy, horizontal/vertical transition rate, upper-bit-plane transition rate, and a pair-of-values (PoV) chi-square statistic over frequencies `2k` and `2k+1`. Its p-value is the chi-square survival probability with the observed populated pairs as degrees of freedom. A non-small p-value means equal pair frequencies are not rejected, which is compatible with LSB replacement but not evidence of a payload by itself. An equally weighted indicator combines clipped random-like contributions from bit balance, entropy, transition rate, and PoV compatibility; the report score is a heuristic indicator, never a probability. Structural flags independently raise a bounded review indicator. Results at or above 0.55 are labeled elevated; a lossy file without structural flags is `inconclusive` because decoded spatial LSB statistics are not reliable after JPEG/lossy WebP compression.
+The evaluation scripts report metrics only for the supplied dataset; they do not establish general detector accuracy.
 
-LSB distribution tests can be affected by natural image content and may miss low-rate, adaptive, encrypted, or otherwise resistant payloads. Statistical anomalies alone do not prove covert communication; no payload is decoded and no image is guaranteed free of hidden data. Spatial LSB tests are most meaningful for lossless PNG and lossless WebP. JPEG EOI inspection, PNG structure parsing, and WebP RIFF length checks remain available independently of LSB interpretation.
+## Responsible interpretation and privacy
 
-The four spatial indicator components are each clipped to `[0,1]`: bit balance `max(0, 1 - |ratio - 0.5|/0.10)`, LSB entropy `clip((H - 0.80)/0.20)`, spatial transitions `clip((T - 0.25)/0.25)`, and PoV compatibility `clip((p - 0.05)/0.45)`. Their arithmetic mean is the spatial score. Structural score is `0.75` when bytes follow a recognized end boundary, otherwise `min(1, 0.2 × number of structural flags)`. The report composite is the maximum of spatial and structural scores; `0.55` is the elevated indicator boundary. The PoV statistic is `Σ((n₂ₖ - n₂ₖ₊₁)² / ((n₂ₖ+n₂ₖ₊₁)/2))` over populated pairs, with a chi-square survival p-value. These cutoffs are review heuristics and are not calibrated against a representative corpus.
+Traceveil is an investigative aid. A score, metadata field, model class, trailing byte sequence, or heatmap is not proof of authenticity, manipulation, AI generation, or covert communication. False positives and false negatives are possible. Review original context, provenance, and independent evidence; do not use one indicator as the basis for consequential claims about a person or image. Keep the original unchanged and handle images, reports, and GPS metadata as potentially sensitive evidence. The optional model and all other forensic analysis run locally; no inference call uploads image content to an external service.
+
+See [docs/architecture.md](docs/architecture.md) and [backend/README.md](backend/README.md) for additional implementation notes.

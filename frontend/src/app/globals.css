@@ -85,3 +85,24 @@ button { color: inherit; font: inherit; }
 .localization-opacity input { width: min(300px, 55vw); accent-color: #77dcb9; }
 .localization-legend { display: flex; align-items: center; gap: 9px; margin: 12px 0 5px; color: #98a7a9; font-size: 9px; }
 .localization-legend i { width: 130px; height: 8px; border-radius: 8px; background: linear-gradient(90deg, #16ae54, #f2d43b, #f23832); }
+
+.summary-posture { display: flex; flex-direction: column; gap: 5px; margin: 14px 0; padding: 12px; border: 1px solid #2a3a3b; border-radius: 5px; background: #10191c; }
+.summary-posture strong { color: #d5e6df; font-size: 13px; text-transform: capitalize; }
+.summary-posture small { color: #829296; font-size: 9px; }
+.module-status-pills,.summary-export-actions { display: flex; flex-wrap: wrap; gap: 7px; margin: 10px 0; }
+.module-status-pill { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid #354147; border-radius: 14px; color: #aebabc; font-size: 9px; text-transform: capitalize; }
+.module-status-pill i { width: 6px; height: 6px; border-radius: 50%; background: #78858a; }
+.module-status-pill.completed { border-color: #315545; color: #a4d9bd; }.module-status-pill.completed i { background: #72d3a2; }
+.module-status-pill.unavailable,.module-status-pill.failed { border-color: #6b4e36; color: #e5b57c; }.module-status-pill.unavailable i,.module-status-pill.failed i { background: #dfa15d; }
+.summary-findings { margin-top: 14px; }.summary-findings h3 { color: #d0dcdb; font-size: 12px; }
+.summary-finding { margin: 7px 0; padding: 10px; border-left: 2px solid #477563; background: #101719; }
+.summary-finding>span { display: block; color: #7ab798; font-size: 8px; text-transform: uppercase; }.summary-finding strong { display: block; margin-top: 4px; color: #cbd7d5; font-size: 10px; }.summary-finding p { margin: 5px 0 0; color: #98a7a7; font-size: 9px; line-height: 1.5; }
+@media print {
+  @page { margin: 14mm; }
+  body,.app-shell,.main-panel,.content { background: #fff !important; color: #111 !important; }
+  .sidebar,.topbar,.detail-back,.analysis-action,.summary-export-actions,.copy-hash-button,.localization-controls,.localization-opacity,.footer,.button-spinner { display: none !important; }
+  .main-panel,.content { width: 100% !important; max-width: none !important; margin: 0 !important; padding: 0 !important; }
+  .analysis-section,.image-overview-card,.report-card,.ai-detection-report { break-inside: avoid; border-color: #bbb !important; box-shadow: none !important; background: #fff !important; }
+  h1,h2,h3,strong,p,span,small,li { color: #111 !important; }
+  img { max-width: 100%; }
+}

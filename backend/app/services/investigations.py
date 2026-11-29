@@ -68,6 +68,10 @@ class InvestigationRepository:
                 investigation_id TEXT PRIMARY KEY, analysis_type TEXT NOT NULL, analyzed_at TEXT NOT NULL,
                 status TEXT NOT NULL, report_json TEXT NOT NULL,
                 FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE)""")
+            connection.execute("""CREATE TABLE IF NOT EXISTS investigation_module_execution_statuses (
+                investigation_id TEXT NOT NULL, module_name TEXT NOT NULL, status TEXT NOT NULL,
+                message TEXT, updated_at TEXT NOT NULL, PRIMARY KEY (investigation_id,module_name),
+                FOREIGN KEY (investigation_id) REFERENCES investigations(id) ON DELETE CASCADE)""")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -186,6 +190,15 @@ class InvestigationRepository:
             return None
         return AnalysisResponse.model_validate_json(row["report_json"])
 
+    def report_for_export(self, investigation_id: str) -> dict:
+        return {
+            "basic_forensics": self.get_analysis(investigation_id),
+            "ai_detection": self.get_ai_detection(investigation_id),
+            "manipulation_detection": self.get_manipulation_detection(investigation_id),
+            "forgery_localization": self.get_forgery_localization(investigation_id),
+            "steganalysis": self.get_steganalysis(investigation_id),
+        }
+
     def save_ai_detection(self, report: AIDetectionResponse) -> None:
         result_json = json.dumps(report.model_dump(mode="json"), ensure_ascii=False)
         with self._connect() as connection:
@@ -249,3 +262,19 @@ class InvestigationRepository:
         with self._connect() as connection:
             row=connection.execute("SELECT report_json FROM investigation_steganalyses WHERE investigation_id=?",(investigation_id,)).fetchone()
         return SteganalysisResponse.model_validate_json(row["report_json"]) if row else None
+
+    def save_module_execution_statuses(self, investigation_id: str, statuses: dict) -> None:
+        updated=datetime.now(timezone.utc).isoformat()
+        with self._connect() as connection:
+            for name, value in statuses.items():
+                status=value.status if hasattr(value,"status") else value["status"]
+                message=value.message if hasattr(value,"message") else value.get("message")
+                connection.execute("""INSERT INTO investigation_module_execution_statuses
+                    (investigation_id,module_name,status,message,updated_at) VALUES (?,?,?,?,?)
+                    ON CONFLICT(investigation_id,module_name) DO UPDATE SET status=excluded.status,
+                    message=excluded.message,updated_at=excluded.updated_at""",(investigation_id,name,status,message,updated))
+
+    def get_module_execution_statuses(self, investigation_id: str) -> dict:
+        with self._connect() as connection:
+            rows=connection.execute("SELECT module_name,status,message FROM investigation_module_execution_statuses WHERE investigation_id=?",(investigation_id,)).fetchall()
+        return {row["module_name"]:{"status":row["status"],"message":row["message"]} for row in rows}

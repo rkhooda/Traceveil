@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useParams } from "next/navigation";
 import { Suspense } from "react";
 import { useEffect, useState } from "react";
-import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection, LocalizationReport, detectForgeryLocalization, getForgeryLocalization, forgeryHeatmapUrl, SteganalysisReport, runSteganalysis as requestSteganalysis, getSteganalysis } from "@/lib/api";
+import { analyzeInvestigation, AnalysisReport, AIDetectionReport, detectAIImage, formatDate, formatFileSize, getAIDetection, getInvestigation, getInvestigationAnalysis, Investigation, investigationImageUrl, ManipulationReport, detectManipulation, getManipulationDetection, LocalizationReport, detectForgeryLocalization, getForgeryLocalization, forgeryHeatmapUrl, SteganalysisReport, runSteganalysis as requestSteganalysis, getSteganalysis, InvestigationSummary, analyzeAll, getInvestigationSummary, downloadInvestigationReport } from "@/lib/api";
 
 const plannedCapabilities = [
   { number: "01", title: "Unified investigation reporting", detail: "Cross-module evidence summary", icon: "▤" },
@@ -38,6 +38,11 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
   const [steganalysisLoading, setSteganalysisLoading] = useState(false);
   const [steganalysisLookupLoading, setSteganalysisLookupLoading] = useState(true);
   const [steganalysisError, setSteganalysisError] = useState("");
+  const [summary, setSummary] = useState<InvestigationSummary | null>(null);
+  const [fullRunLoading, setFullRunLoading] = useState(false);
+  const [summaryLoading, setSummaryLoading] = useState(true);
+  const [fullRunError, setFullRunError] = useState("");
+  const [executionStatuses, setExecutionStatuses] = useState<Record<string, { status: string; message: string | null }>>({});
 
   useEffect(() => {
     let active = true;
@@ -67,6 +72,9 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
     getSteganalysis(id).then((report) => { if (active) setSteganalysis(report); })
       .catch((e: unknown) => { if (active) setSteganalysisError(e instanceof Error ? e.message : "Saved steganalysis report could not be loaded."); })
       .finally(() => { if (active) setSteganalysisLookupLoading(false); });
+    getInvestigationSummary(id).then((report) => { if (active) setSummary(report); })
+      .catch((e: unknown) => { if (active) setFullRunError(e instanceof Error ? e.message : "The consolidated summary could not be loaded."); })
+      .finally(() => { if (active) setSummaryLoading(false); });
     return () => { active = false; };
   }, [id]);
 
@@ -140,6 +148,19 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
     } finally { setSteganalysisLoading(false); }
   }
 
+  async function runFullInvestigation() {
+    if (fullRunLoading) return;
+    setFullRunLoading(true); setFullRunError("");
+    try {
+      const result=await analyzeAll(id);
+      setSummary(result.summary); setExecutionStatuses(result.module_execution_statuses);
+      const refreshed=await getInvestigationSummary(id); setSummary(refreshed);
+    } catch (e) {
+      setFullRunError(e instanceof Error ? e.message : "The full investigation could not be completed.");
+      try { setSummary(await getInvestigationSummary(id)); } catch { /* Keep the execution error visible. */ }
+    } finally { setFullRunLoading(false); }
+  }
+
   async function copyHash() {
     if (!analysis?.sha256) return;
     try {
@@ -168,6 +189,22 @@ function InvestigationWorkspacePageContent({ id }: { id: string }) {
             <div className="detail-title-row"><div><div className="eyebrow"><span className="pulse" />INVESTIGATION WORKSPACE</div><h1>{investigation.image.original_filename}</h1><p className="detail-id">ID <code>{investigation.id}</code></p></div><span className="uploaded-status status-large"><i />{investigation.status}</span></div>
             <div className="upload-success-strip"><span>✓</span><p><strong>Image uploaded successfully.</strong> The original is preserved and ready for future analysis.</p></div>
             <div className="detail-timestamp"><span>CREATED</span><strong>{formatDate(investigation.created_at)}</strong><span className="timestamp-divider" /><span>READY FOR FORENSIC REVIEW</span></div>
+
+            <section className="analysis-section consolidated-summary" aria-labelledby="consolidated-summary-title">
+              <div className="analysis-heading"><div><span className="eyebrow">ALL FORENSIC MODULES</span><h2 id="consolidated-summary-title">Consolidated forensic report summary</h2><p>Independent findings are grouped for review; this summary does not issue an authenticity verdict.</p></div><button className="primary-action analysis-action full-investigation-button" type="button" disabled={fullRunLoading || summaryLoading} onClick={() => void runFullInvestigation()}><span>{fullRunLoading ? <span className="button-spinner" /> : "◎"}</span>{fullRunLoading ? "Running forensic modules…" : "Run Full Investigation"}</button></div>
+              {summaryLoading && <div className="analysis-state" role="status"><span className="button-spinner" />Loading saved module results…</div>}
+              {fullRunError && <div className="analysis-error" role="alert"><strong>Full investigation issue.</strong> {fullRunError}</div>}
+              {fullRunLoading && <div className="analysis-progress" role="status"><span className="button-spinner" />Modules run independently. An unavailable AI model will not prevent the other forensic checks from completing.</div>}
+              {summary && <>
+                <div className="module-status-pills">{[["basic_forensics","Metadata"],["ai_detection","AI Detection"],["manipulation_detection","Manipulation"],["forgery_localization","Localization"],["steganalysis","Steganalysis"]].map(([key,label]) => <span className={`module-status-pill ${summary.module_statuses[key] || "pending"}`} key={key}><i />{label}: {(executionStatuses[key]?.status || summary.module_statuses[key] || "pending").replaceAll("_"," ")}</span>)}</div>
+                <div className="summary-posture"><span className="eyebrow">INDICATOR POSTURE</span><strong>{summary.overall_risk_profile.replaceAll("_"," ")}</strong><small>Generated {formatDate(summary.generated_at)}</small></div>
+                {summary.key_findings.length ? <div className="summary-findings"><h3>Key findings</h3>{summary.key_findings.map((finding,index) => <article className="summary-finding" key={`${finding.source_module}-${index}`}><span>{finding.source_module.replaceAll("_"," ")}</span><strong>{finding.title}</strong><p>{finding.detail}</p></article>)}</div> : <div className="no-metadata-state">No module reports have been saved yet. Run the full investigation or an individual analysis.</div>}
+                {summary.cross_module_notes.length > 0 && <div className="ai-limitations"><strong>Cross-module observations</strong><ul>{summary.cross_module_notes.map((note) => <li key={note}>{note}</li>)}</ul></div>}
+                <div className="ai-limitations"><strong>Interpretation limits</strong><ul>{summary.limitations_summary.map((note) => <li key={note}>{note}</li>)}</ul></div>
+                {Object.entries(executionStatuses).some(([,status]) => status.message) && <div className="analysis-failed" role="status"><span>!</span><div><strong>Some module runs need attention.</strong><ul>{Object.entries(executionStatuses).filter(([,status]) => status.message).map(([module,status]) => <li key={module}>{module.replaceAll("_"," ")}: {status.message}</li>)}</ul></div></div>}
+                <div className="summary-export-actions"><button type="button" className="copy-hash-button" onClick={() => downloadInvestigationReport(id)}>Export JSON Report</button><button type="button" className="copy-hash-button print-action" onClick={() => window.print()}>Print / Save PDF Report</button></div>
+              </>}
+            </section>
 
             <section className="image-overview-card"><div className="detail-section-heading"><div><span className="eyebrow">SOURCE IMAGE</span><h2>Image overview</h2></div><span className="original-badge">ORIGINAL · UNCHANGED</span></div><div className="image-overview-layout"><div className="detail-image-frame"><Image src={investigationImageUrl(investigation.id)} alt={`Uploaded original ${investigation.image.original_filename}`} fill unoptimized sizes="(max-width: 800px) 100vw, 65vw" /></div><div className="image-metadata"><span className="metadata-heading">FILE INFORMATION</span><div className="metadata-item"><span>Original filename</span><strong title={investigation.image.original_filename}>{investigation.image.original_filename}</strong></div><div className="metadata-item"><span>File size</span><strong>{formatFileSize(investigation.image.file_size)}</strong></div><div className="metadata-item"><span>Dimensions</span><strong>{investigation.image.width.toLocaleString()} × {investigation.image.height.toLocaleString()} px</strong></div><div className="metadata-item"><span>Image format</span><strong>{investigation.image.image_format}</strong></div><div className="metadata-item"><span>MIME type</span><strong>{investigation.image.mime_type}</strong></div><div className="metadata-footnote">Original bytes are preserved. Metadata is extracted only when analysis is run.</div></div></div></section>
 
