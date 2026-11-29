@@ -1,4 +1,10 @@
-const investigations = [
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { formatDate, formatFileSize, Investigation, listInvestigations } from "@/lib/api";
+
+const demoInvestigations = [
   { name: "campaign_visual_final.jpg", detail: "Demo record · JPEG · 2.4 MB", date: "Today, 10:42 AM", status: "Demo only", tone: "amber" },
   { name: "product_launch_03.png", detail: "Demo record · PNG · 4.8 MB", date: "Yesterday, 4:18 PM", status: "Demo only", tone: "blue" },
   { name: "press_photo_original.webp", detail: "Demo record · WEBP · 1.1 MB", date: "Nov 24, 2025", status: "Demo only", tone: "violet" },
@@ -24,6 +30,19 @@ function Icon({ name }: { name: string }) {
 }
 
 export default function Home() {
+  const [investigations, setInvestigations] = useState<Investigation[]>([]);
+  const [investigationsLoading, setInvestigationsLoading] = useState(true);
+  const [investigationsError, setInvestigationsError] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    listInvestigations()
+      .then((records) => { if (active) setInvestigations(records); })
+      .catch(() => { if (active) setInvestigationsError(true); })
+      .finally(() => { if (active) setInvestigationsLoading(false); });
+    return () => { active = false; };
+  }, []);
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -31,9 +50,9 @@ export default function Home() {
         <div className="workspace"><div className="workspace-avatar">R</div><div><strong>Research workspace</strong><small>Personal plan</small></div><span className="workspace-chevron">⌄</span></div>
         <div className="nav-label">WORKSPACE</div>
         <nav className="nav-links" aria-label="Main navigation">
-          <a className="nav-link active" href="#home"><Icon name="grid" />Overview</a>
-          <a className="nav-link" href="#new-investigation"><Icon name="search" />Investigate<span className="nav-plus">+</span></a>
-          <a className="nav-link" href="#recent"><Icon name="archive" />Investigations<span className="nav-count">03</span></a>
+          <Link className="nav-link active" href="/"><Icon name="grid" />Overview</Link>
+          <Link className="nav-link" href="/investigations/new"><Icon name="search" />Investigate<span className="nav-plus">+</span></Link>
+          <a className="nav-link" href="#recent"><Icon name="archive" />Investigations<span className="nav-count">{investigations.length.toString().padStart(2, "0")}</span></a>
         </nav>
         <div className="nav-label secondary-label">RESOURCES</div>
         <nav className="nav-links" aria-label="Resources"><a className="nav-link" href="#methodology"><Icon name="book" />Methodology</a></nav>
@@ -46,13 +65,21 @@ export default function Home() {
           <div className="welcome-row"><div><div className="eyebrow"><span className="pulse" />INVESTIGATION WORKSPACE</div><h1>Good morning, Researcher</h1><p className="subheading">A clear view of your digital image investigations.</p></div><div className="date-chip">Saturday, November 29</div></div>
 
           <section className="hero-card" id="new-investigation">
-            <div className="hero-copy"><div className="hero-kicker"><span className="sparkle">✳</span> IMAGE FORENSICS, MADE CLEAR</div><h2>Look closer.<br /><span>Know what you’re seeing.</span></h2><p>Start an investigation to examine an image’s provenance, integrity, and embedded signals.</p><a className="upload-button" href="mailto:hello@traceveil.local?subject=Traceveil%20demo%20upload"><Icon name="upload" />Start an investigation <span>↗</span></a><div className="hero-note"><span className="lock-dot">◉</span> Your files stay private to this workspace</div></div>
+            <div className="hero-copy"><div className="hero-kicker"><span className="sparkle">✳</span> IMAGE FORENSICS, MADE CLEAR</div><h2>Look closer.<br /><span>Know what you’re seeing.</span></h2><p>Start an investigation to examine an image’s provenance, integrity, and embedded signals.</p><Link className="upload-button" href="/investigations/new"><Icon name="upload" />Start an investigation <span>↗</span></Link><div className="hero-note"><span className="lock-dot">◉</span> Your files stay private to this workspace</div></div>
             <div className="hero-visual" aria-hidden="true"><div className="visual-orbit orbit-one" /><div className="visual-orbit orbit-two" /><div className="visual-grid" /><div className="visual-crosshair">+</div><div className="scan-line" /><div className="scan-corner top-left" /><div className="scan-corner top-right" /><div className="scan-corner bottom-left" /><div className="scan-corner bottom-right" /><div className="scan-label">SIGNAL VIEW <span>DEMO</span></div><div className="signal-readout"><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /><i /></div><div className="visual-coordinates">37°46′49.8″N<br />122°25′09.8″W</div></div>
           </section>
 
           <section className="metrics" aria-label="Workspace summary"><article className="metric-card"><div className="metric-top"><span>INVESTIGATIONS</span><span className="metric-icon">⌁</span></div><div className="metric-value">03<span className="metric-tag">DEMO</span></div><div className="metric-foot">Records in this demo workspace</div></article><article className="metric-card"><div className="metric-top"><span>FILES EXAMINED</span><span className="metric-icon">◈</span></div><div className="metric-value">—</div><div className="metric-foot">No files analyzed yet</div></article><article className="metric-card"><div className="metric-top"><span>WORKSPACE STATUS</span><span className="metric-icon green">●</span></div><div className="metric-value status-value">Ready<span className="status-dot" /></div><div className="metric-foot">Local demo environment</div></article></section>
 
-          <section className="recent-section" id="recent"><div className="section-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h2>Recent investigations</h2></div><a href="#recent" className="view-all">View all <Icon name="chevron" /></a></div><div className="table-card"><div className="table-header"><span>FILE</span><span>ADDED</span><span>STATUS</span><span /></div>{investigations.map((item) => <div className="investigation-row" key={item.name}><div className="file-info"><div className={`file-icon ${item.tone}`}><span>▧</span></div><div><strong>{item.name}</strong><small>{item.detail}</small></div></div><span className="file-date">{item.date}</span><span className="demo-status"><i />{item.status}</span><button className="icon-button row-menu" aria-label={`Options for ${item.name}`}><Icon name="more" /></button></div>)}</div><p className="demo-disclaimer">Demo data shown for interface preview. No files have been analyzed.</p></section>
+          <section className="recent-section" id="recent"><div className="section-heading"><div><div className="eyebrow">YOUR WORKSPACE</div><h2>Recent investigations</h2></div><Link href="/investigations/new" className="view-all">+ New investigation</Link></div>
+            <div className="table-card"><div className="table-header"><span>FILE</span><span>ADDED</span><span>STATUS</span><span /></div>
+              {investigationsLoading && <div className="investigation-empty">Checking this workspace for investigations…</div>}
+              {!investigationsLoading && !investigationsError && investigations.length === 0 && <div className="investigation-empty"><strong>No investigations yet</strong><span>Upload an image to create your first investigation.</span><Link href="/investigations/new">Start an investigation →</Link></div>}
+              {investigationsError && <div className="workspace-api-note" role="status">The API is currently unavailable. Start the backend to load saved investigations.</div>}
+              {investigations.map((item) => <Link href={`/investigations/${item.id}`} className="investigation-row real-investigation-row" key={item.id}><div className="file-info"><div className="file-icon blue"><span>▧</span></div><div><strong>{item.image.original_filename}</strong><small>{item.image.image_format} · {formatFileSize(item.image.file_size)} · {item.image.width} × {item.image.height} px</small></div></div><span className="file-date">{formatDate(item.created_at)}</span><span className="uploaded-status"><i />{item.status}</span><Icon name="chevron" /></Link>)}
+            </div>
+            <div className="demo-list-heading"><span>DEMO RECORDS</span><span>Interface examples · not real investigations</span></div>
+            <div className="table-card demo-table"><div className="table-header"><span>FILE</span><span>ADDED</span><span>STATUS</span><span /></div>{demoInvestigations.map((item) => <div className="investigation-row" key={item.name}><div className="file-info"><div className={`file-icon ${item.tone}`}><span>▧</span></div><div><strong>{item.name}</strong><small>{item.detail}</small></div></div><span className="file-date">{item.date}</span><span className="demo-status"><i />{item.status}</span><button className="icon-button row-menu" aria-label={`Options for ${item.name}`}><Icon name="more" /></button></div>)}</div><p className="demo-disclaimer">Demo data shown for interface preview. No files have been analyzed.</p></section>
           <footer className="footer"><span>TRACEVEIL <span className="footer-version">FOUNDATION PREVIEW</span></span><span>Digital evidence deserves a closer look.</span></footer>
         </div>
       </section>

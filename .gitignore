@@ -34,6 +34,9 @@ backend/.env*
 # User uploads and model artifacts
 uploads/
 uploaded_images/
+backend/storage/
+backend/data/
+**/user_uploads/
 *.pt
 *.pth
 *.ckpt
